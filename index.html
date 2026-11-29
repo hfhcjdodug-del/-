@@ -139,6 +139,20 @@
   }
   @media (min-width: 768px) { .wheel-wrap { width: 450px; height: 450px; } }
   @media (prefers-reduced-motion: reduce) { .rays { animation: none; } }
+  /* ----- سؤال اليوم ----- */
+  .daily-q { width: 100%; max-width: 440px; margin: 0 auto 18px; padding: 14px 16px; border-radius: 16px; background: rgba(40, 14, 4, .72); border: 2px solid #ffc107; color: #fff; text-align: center; }
+  .dq-head { font-size: 14px; font-weight: 900; color: #ffd54f; margin-bottom: 8px; }
+  .dq-text { font-size: 17px; font-weight: 800; line-height: 1.6; margin-bottom: 8px; }
+  .dq-options { list-style: none; text-align: right; font-size: 15px; font-weight: 700; line-height: 1.9; margin: 0 auto 10px; display: inline-block; }
+  .dq-options li::before { content: attr(data-n) ' - '; color: #ffd54f; font-weight: 900; }
+  .dq-form { display: flex; gap: 8px; justify-content: center; }
+  .dq-form[hidden] { display: none; }
+  .dq-form input { width: 130px; padding: 9px 10px; border-radius: 10px; border: 2px solid #ffc107; font: 700 16px 'Cairo', sans-serif; text-align: center; }
+  .dq-form button { padding: 9px 18px; border-radius: 10px; border: 0; background: #ff6b00; color: #fff; font: 900 15px 'Cairo', sans-serif; cursor: pointer; }
+  .dq-result { min-height: 22px; margin-top: 8px; font-size: 15px; font-weight: 900; }
+  .dq-result.ok { color: #aef5a0; }
+  .dq-result.bad { color: #ffb4a8; }
+  .dq-result.warn { color: #ffe082; }
 </style>
 </head>
 <body>
@@ -159,6 +173,16 @@
   </header>
 
   <main>
+    <section class="daily-q" id="dailyQ" aria-label="سؤال اليوم">
+      <div class="dq-head">سؤال اليوم: أجب صح واحصل على 3 محاولات جديدة</div>
+      <p class="dq-text" id="dqText"></p>
+      <ol class="dq-options" id="dqOptions"></ol>
+      <div class="dq-form" id="dqForm">
+        <input id="dqInput" type="number" inputmode="numeric" min="1" max="4" placeholder="رقم الإجابة" autocomplete="off">
+        <button id="dqSubmit" type="button">أجب</button>
+      </div>
+      <p class="dq-result" id="dqResult" role="status"></p>
+    </section>
     <div class="wheel-wrap">
       <div class="pointer">
         <svg id="pointerElement" class="pointer-arm" viewBox="0 0 60 72" fill="none" aria-hidden="true">
@@ -263,13 +287,23 @@
     const valid = all.filter((t) => Number.isFinite(t) && t > 0 && (now - t) < COOLDOWN_MS);
     return [...new Set(valid)].sort((a, b) => a - b);
   }
-  function remainingAttempts() { return Math.max(0, MAX_ATTEMPTS - recentAttempts().length); }
+  const BONUS_KEY = 'dabbo_bonus_v1';
+  const BONUS_PER_CORRECT = 3;
+  function getBonus() {
+    try { return Math.max(0, Math.floor(Number(localStorage.getItem(BONUS_KEY)) || 0)); } catch (_) { return 0; }
+  }
+  function setBonus(n) { try { localStorage.setItem(BONUS_KEY, String(Math.max(0, n))); } catch (_) {} }
+  function remainingAttempts() { return Math.max(0, MAX_ATTEMPTS - recentAttempts().length) + getBonus(); }
   function hasPlayed() { return remainingAttempts() === 0; }
   function setPlayed() {
-    const list = recentAttempts().concat(Date.now()).slice(-MAX_ATTEMPTS);
-    const json = JSON.stringify(list);
-    try { localStorage.setItem(PLAYED_KEY, json); } catch (_) {}
-    try { document.cookie = PLAYED_KEY + '=' + encodeURIComponent(json) + ';max-age=31536000;path=/;SameSite=Lax'; } catch (_) {}
+    if (recentAttempts().length < MAX_ATTEMPTS) {
+      const list = recentAttempts().concat(Date.now());
+      const json = JSON.stringify(list);
+      try { localStorage.setItem(PLAYED_KEY, json); } catch (_) {}
+      try { document.cookie = PLAYED_KEY + '=' + encodeURIComponent(json) + ';max-age=31536000;path=/;SameSite=Lax'; } catch (_) {}
+    } else {
+      setBonus(getBonus() - 1); // محاولة من الجوائز الإضافية لسؤال اليوم
+    }
   }
   function refreshWheelState() {
     if (isSpinning) return;
@@ -278,7 +312,7 @@
       bottomSpinLabel.textContent = 'استخدمت المحاولات الثلاث ✔ — حاول بعد 24 ساعة';
     } else {
       centerSpinBtn.disabled = bottomSpinBtn.disabled = false;
-      bottomSpinLabel.textContent = DEFAULT_LABEL + ' — متبقي ' + remainingAttempts() + ' من ' + MAX_ATTEMPTS;
+      bottomSpinLabel.textContent = DEFAULT_LABEL + ' — المتبقي: ' + remainingAttempts();
     }
   }
 
@@ -595,11 +629,107 @@
   let resizeTimer;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderStaticWheel, 150); });
 
+  /* ------------------------- سؤال اليوم ------------------------- */
+  const QUESTIONS = [
+    { q: 'أكبر دولة في العالم مساحةً؟', o: ['كندا', 'الصين', 'روسيا', 'أمريكا'], a: 2 },
+    { q: 'ما رمز الحديد في الجدول الدوري؟', o: ['F', 'Fe', 'Ir', 'In'], a: 1 },
+    { q: 'في أي عام انتهت الحرب العالمية الثانية؟', o: ['1939', '1945', '1918', '1950'], a: 1 },
+    { q: 'ما عاصمة أستراليا؟', o: ['سيدني', 'ملبورن', 'كانبرا', 'بيرث'], a: 2 },
+    { q: 'كم عظمة تقريباً في جسم الإنسان البالغ؟', o: ['186', '206', '226', '256'], a: 1 },
+    { q: 'من مؤلف رواية "الجريمة والعقاب"؟', o: ['تولستوي', 'دوستويفسكي', 'تشيخوف', 'غوغول'], a: 1 },
+    { q: 'ما أسرع حيوان بري؟', o: ['الأسد', 'الفهد', 'الغزال', 'الحصان'], a: 1 },
+    { q: 'أي كوكب يُعرف بالكوكب الأحمر؟', o: ['الزهرة', 'المريخ', 'المشتري', 'زحل'], a: 1 },
+    { q: 'أي بلد يضم أكبر عدد من الأهرامات في العالم؟', o: ['مصر', 'السودان', 'المكسيك', 'بيرو'], a: 1 },
+    { q: 'ما الغاز الأكثر وفرة في الغلاف الجوي للأرض؟', o: ['الأكسجين', 'ثاني أكسيد الكربون', 'النيتروجين', 'الأرجون'], a: 2 },
+    { q: 'من مكتشف البنسلين؟', o: ['ألكسندر فلمنغ', 'لويس باستور', 'روبرت كوخ', 'إدوارد جينر'], a: 0 },
+    { q: 'ما اللغة الأكثر عدداً من المتحدثين الأصليين في العالم؟', o: ['الإنجليزية', 'الإسبانية', 'الماندرين الصينية', 'الهندية'], a: 2 },
+    { q: 'كم ضلعاً للمسدس المنتظم؟', o: ['5', '6', '7', '8'], a: 1 },
+    { q: 'ما أصغر قارة في العالم مساحةً؟', o: ['أوروبا', 'أستراليا', 'القارة القطبية الجنوبية', 'أمريكا الجنوبية'], a: 1 },
+    { q: 'ما القيمة التقريبية للثابت π؟', o: ['3.14', '2.71', '1.61', '4.13'], a: 0 },
+    { q: 'ما أكبر كوكب في المجموعة الشمسية؟', o: ['زحل', 'المشتري', 'نبتون', 'أورانوس'], a: 1 },
+    { q: 'كم لاعباً يكون في أرض الملعب من فريق كرة السلة؟', o: ['5', '6', '7', '4'], a: 0 },
+    { q: 'ما المعدن السائل في درجة حرارة الغرفة؟', o: ['الحديد', 'الزئبق', 'الألمنيوم', 'النحاس'], a: 1 },
+    { q: 'ما أكبر عضو في جسم الإنسان؟', o: ['الكبد', 'الجلد', 'الرئة', 'الأمعاء'], a: 1 },
+    { q: 'كم عدد دول جامعة الدول العربية؟', o: ['20', '22', '24', '18'], a: 1 },
+    { q: 'من رسم لوحة الموناليزا؟', o: ['مايكل أنجلو', 'رافائيل', 'ليوناردو دافنشي', 'فان غوخ'], a: 2 },
+    { q: 'ما أعلى جبل في العالم فوق سطح البحر؟', o: ['كيه تو', 'إيفرست', 'كليمنجارو', 'أكونكاغوا'], a: 1 },
+    { q: 'في أي مدينة بنى الخليفة المنصور مدينة السلام؟', o: ['البصرة', 'بغداد', 'الكوفة', 'واسط'], a: 1 },
+    { q: 'كم يوماً في السنة الكبيسة؟', o: ['365', '366', '364', '367'], a: 1 },
+    { q: 'ما أكثر المعادن توصيلاً للكهرباء؟', o: ['النحاس', 'الفضة', 'الذهب', 'الألمنيوم'], a: 1 },
+    { q: 'ما أكبر المحيطات في العالم؟', o: ['الهادئ', 'الأطلسي', 'الهندي', 'المتجمد الشمالي'], a: 0 },
+    { q: 'في أي دولة تقع مدينة البتراء الأثرية؟', o: ['السعودية', 'الأردن', 'مصر', 'سوريا'], a: 1 },
+    { q: 'من أول إنسان سار على القمر؟', o: ['يوري غاغارين', 'نيل أرمسترونغ', 'بز ألدرين', 'جون غلين'], a: 1 },
+    { q: 'ما الرياضة التي تُلعب بالريشة؟', o: ['التنس', 'البادمنتون', 'الإسكواش', 'تنس الطاولة'], a: 1 },
+    { q: 'ما أكثر الدول العربية سكاناً؟', o: ['مصر', 'الجزائر', 'السعودية', 'العراق'], a: 0 }
+  ];
+  const DAILY_KEY = 'dabbo_daily_v1';
+  const dqText = $('dqText'), dqOptions = $('dqOptions'), dqForm = $('dqForm');
+  const dqInput = $('dqInput'), dqSubmit = $('dqSubmit'), dqResult = $('dqResult');
+  let dailyCurrent = null;
+  function localDayKey(d = new Date()) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function dayNumber(key) {
+    const [y, m, d] = key.split('-').map(Number);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+  }
+  function readDaily() {
+    try { return JSON.parse(localStorage.getItem(DAILY_KEY)) || null; } catch (_) { return null; }
+  }
+  function writeDaily(v) { try { localStorage.setItem(DAILY_KEY, JSON.stringify(v)); } catch (_) {} }
+  function renderDaily() {
+    const key = localDayKey();
+    const n = QUESTIONS.length;
+    const item = QUESTIONS[((dayNumber(key) % n) + n) % n];
+    dailyCurrent = { key, item };
+    dqText.textContent = item.q;
+    dqOptions.innerHTML = '';
+    item.o.forEach((opt, i) => {
+      const li = document.createElement('li');
+      li.setAttribute('data-n', String(i + 1));
+      li.textContent = opt;
+      dqOptions.appendChild(li);
+    });
+    const saved = readDaily();
+    if (saved && saved.day === key) {
+      dqForm.hidden = true;
+      dqResult.className = 'dq-result ' + (saved.correct ? 'ok' : 'bad');
+      dqResult.textContent = saved.correct
+        ? 'إجابة صحيحة ✔ — حصلت على 3 محاولات جديدة'
+        : 'إجابة خاطئة ✖ — ضاعت الفرصة لهذا اليوم';
+    } else {
+      dqForm.hidden = false;
+      dqInput.value = '';
+      dqResult.className = 'dq-result';
+      dqResult.textContent = '';
+    }
+  }
+  function submitDaily() {
+    if (!dailyCurrent) return;
+    const saved = readDaily();
+    if (saved && saved.day === dailyCurrent.key) return;
+    const n = Number(dqInput.value);
+    if (!Number.isInteger(n) || n < 1 || n > dailyCurrent.item.o.length) {
+      dqResult.className = 'dq-result warn';
+      dqResult.textContent = 'اكتب رقم الإجابة من 1 إلى ' + dailyCurrent.item.o.length;
+      return;
+    }
+    const correct = n - 1 === dailyCurrent.item.a;
+    writeDaily({ day: dailyCurrent.key, correct });
+    if (correct) setBonus(getBonus() + BONUS_PER_CORRECT);
+    renderDaily();
+    refreshWheelState();
+  }
+  dqSubmit.addEventListener('click', submitDaily);
+  dqInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitDaily(); });
+
+  /* ------------------------- التشغيل ------------------------- */
   function init() {
     buildRimBulbs();
     renderStaticWheel();
     applyRotation();
     refreshWheelState();
+    renderDaily();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(renderStaticWheel);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
