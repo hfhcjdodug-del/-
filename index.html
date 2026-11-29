@@ -235,33 +235,51 @@
   let currentAngle = 0, isSpinning = false, soundEnabled = true, lastSliceIndex = -1;
   let confettiFrameId = null, audioContext = null;
 
-  /* ------------------------- محاولة واحدة لكل مستخدم ------------------------- */
+  /* ------------------------- 3 محاولات لكل مستخدم كل 24 ساعة ------------------------- */
   const PLAYED_KEY = 'dabbo_roulette_played_v1';
-  const COOLDOWN_MS = 24 * 60 * 60 * 1000; // محاولة واحدة كل 24 ساعة
-  function getPlayed() {
-    try { const v = localStorage.getItem(PLAYED_KEY); return v ? JSON.parse(v) : null; } catch (_) { return null; }
+  const MAX_ATTEMPTS = 3;
+  const COOLDOWN_MS = 24 * 60 * 60 * 1000;
+  const DEFAULT_LABEL = 'اضغط لإدارة العجلة';
+  function parseAttempts(raw) {
+    try {
+      const v = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(v)) return v.map(Number);
+      if (typeof v === 'number') return [v];
+      if (v && typeof v === 'object') return [Number(v.at)];
+    } catch (_) {}
+    return [];
   }
-  function setPlayed(prizeId) {
-    const now = Date.now();
-    try { localStorage.setItem(PLAYED_KEY, JSON.stringify({ id: prizeId, at: now })); } catch (_) {}
-    try { document.cookie = PLAYED_KEY + '=' + now + ';max-age=31536000;path=/;SameSite=Lax'; } catch (_) {}
-  }
-  function isWithinCooldown(at) {
-    const t = Number(at);
-    return Number.isFinite(t) && t > 0 && (Date.now() - t) < COOLDOWN_MS;
-  }
-  function hasPlayed() {
-    const p = getPlayed();
-    if (p && isWithinCooldown(p.at)) return true;
+  function getCookieRaw() {
     try {
       const entry = document.cookie.split('; ').find((c) => c.indexOf(PLAYED_KEY + '=') === 0);
-      if (entry && isWithinCooldown(entry.split('=')[1])) return true;
-    } catch (_) {}
-    return false;
+      return entry ? decodeURIComponent(entry.slice(PLAYED_KEY.length + 1)) : null;
+    } catch (_) { return null; }
   }
-  function lockWheel() {
-    centerSpinBtn.disabled = bottomSpinBtn.disabled = true;
-    bottomSpinLabel.textContent = 'لقد استخدمت محاولتك ✔ — حاول بعد 24 ساعة';
+  function recentAttempts() {
+    let stored = null;
+    try { stored = localStorage.getItem(PLAYED_KEY); } catch (_) {}
+    const all = parseAttempts(stored).concat(parseAttempts(getCookieRaw()));
+    const now = Date.now();
+    const valid = all.filter((t) => Number.isFinite(t) && t > 0 && (now - t) < COOLDOWN_MS);
+    return [...new Set(valid)].sort((a, b) => a - b);
+  }
+  function remainingAttempts() { return Math.max(0, MAX_ATTEMPTS - recentAttempts().length); }
+  function hasPlayed() { return remainingAttempts() === 0; }
+  function setPlayed() {
+    const list = recentAttempts().concat(Date.now()).slice(-MAX_ATTEMPTS);
+    const json = JSON.stringify(list);
+    try { localStorage.setItem(PLAYED_KEY, json); } catch (_) {}
+    try { document.cookie = PLAYED_KEY + '=' + encodeURIComponent(json) + ';max-age=31536000;path=/;SameSite=Lax'; } catch (_) {}
+  }
+  function refreshWheelState() {
+    if (isSpinning) return;
+    if (hasPlayed()) {
+      centerSpinBtn.disabled = bottomSpinBtn.disabled = true;
+      bottomSpinLabel.textContent = 'استخدمت المحاولات الثلاث ✔ — حاول بعد 24 ساعة';
+    } else {
+      centerSpinBtn.disabled = bottomSpinBtn.disabled = false;
+      bottomSpinLabel.textContent = DEFAULT_LABEL + ' — متبقي ' + remainingAttempts() + ' من ' + MAX_ATTEMPTS;
+    }
   }
 
   PRIZES.forEach((p) => {
@@ -537,7 +555,7 @@
     bottomSpinLabel.textContent = 'جاري إدارة العجلة...';
 
     const target = pickWeightedSliceIndex();
-    setPlayed(PRIZES[target].id); // تُسجَّل المحاولة فور بدء الدوران حتى لو أُغلقت الصفحة
+    setPlayed(); // تُسجَّل المحاولة فور بدء الدوران حتى لو أُغلقت الصفحة
     const t2 = Math.PI * 2, arc = t2 / PRIZES.length;
     const inWheel = target * arc + (0.28 + Math.random() * 0.44) * arc;
     const endMod = ((1.5 * Math.PI - inWheel) % t2 + t2) % t2;
@@ -557,7 +575,7 @@
       if (t < 1) { requestAnimationFrame(frame); return; }
       isSpinning = false;
       document.body.classList.remove('spinning');
-      lockWheel();
+      refreshWheelState();
       openResultModal(PRIZES[target]);
     }
     requestAnimationFrame(frame);
@@ -581,7 +599,7 @@
     buildRimBulbs();
     renderStaticWheel();
     applyRotation();
-    if (hasPlayed()) lockWheel();
+    refreshWheelState();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(renderStaticWheel);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
