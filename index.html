@@ -174,7 +174,7 @@
 
   <main>
     <section class="daily-q" id="dailyQ" aria-label="سؤال اليوم">
-      <div class="dq-head">سؤال اليوم: أجب صح واحصل على 3 محاولات جديدة</div>
+      <div class="dq-head">سؤال اليوم</div>
       <p class="dq-text" id="dqText"></p>
       <ol class="dq-options" id="dqOptions"></ol>
       <div class="dq-form" id="dqForm">
@@ -307,13 +307,8 @@
   }
   function refreshWheelState() {
     if (isSpinning) return;
-    if (hasPlayed()) {
-      centerSpinBtn.disabled = bottomSpinBtn.disabled = true;
-      bottomSpinLabel.textContent = 'استخدمت المحاولات الثلاث ✔ — حاول بعد 24 ساعة';
-    } else {
-      centerSpinBtn.disabled = bottomSpinBtn.disabled = false;
-      bottomSpinLabel.textContent = DEFAULT_LABEL + ' — المتبقي: ' + remainingAttempts();
-    }
+    centerSpinBtn.disabled = bottomSpinBtn.disabled = false;
+    bottomSpinLabel.textContent = DEFAULT_LABEL;
   }
 
   PRIZES.forEach((p) => {
@@ -581,7 +576,7 @@
 
   /* ------------------------- الدوران ------------------------- */
   function startWheelSpin() {
-    if (isSpinning || hasPlayed()) return;
+    if (isSpinning) return;
     isSpinning = true;
     document.body.classList.add('spinning');
     ensureAudioContext();
@@ -589,7 +584,6 @@
     bottomSpinLabel.textContent = 'جاري إدارة العجلة...';
 
     const target = pickWeightedSliceIndex();
-    setPlayed(); // تُسجَّل المحاولة فور بدء الدوران حتى لو أُغلقت الصفحة
     const t2 = Math.PI * 2, arc = t2 / PRIZES.length;
     const inWheel = target * arc + (0.28 + Math.random() * 0.44) * arc;
     const endMod = ((1.5 * Math.PI - inWheel) % t2 + t2) % t2;
@@ -695,8 +689,8 @@
       dqForm.hidden = true;
       dqResult.className = 'dq-result ' + (saved.correct ? 'ok' : 'bad');
       dqResult.textContent = saved.correct
-        ? 'إجابة صحيحة ✔ — حصلت على 3 محاولات جديدة'
-        : 'إجابة خاطئة ✖ — ضاعت الفرصة لهذا اليوم';
+        ? 'إجابة صحيحة ✔'
+        : 'إجابة خاطئة ✖ — حاول غداً بسؤال جديد';
     } else {
       dqForm.hidden = false;
       dqInput.value = '';
@@ -716,7 +710,6 @@
     }
     const correct = n - 1 === dailyCurrent.item.a;
     writeDaily({ day: dailyCurrent.key, correct });
-    if (correct) setBonus(getBonus() + BONUS_PER_CORRECT);
     renderDaily();
     refreshWheelState();
   }
