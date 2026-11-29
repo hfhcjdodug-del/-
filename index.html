@@ -237,20 +237,31 @@
 
   /* ------------------------- محاولة واحدة لكل مستخدم ------------------------- */
   const PLAYED_KEY = 'dabbo_roulette_played_v1';
+  const COOLDOWN_MS = 24 * 60 * 60 * 1000; // محاولة واحدة كل 24 ساعة
   function getPlayed() {
     try { const v = localStorage.getItem(PLAYED_KEY); return v ? JSON.parse(v) : null; } catch (_) { return null; }
   }
   function setPlayed(prizeId) {
-    try { localStorage.setItem(PLAYED_KEY, JSON.stringify({ id: prizeId, at: Date.now() })); } catch (_) {}
-    try { document.cookie = PLAYED_KEY + '=' + prizeId + ';max-age=31536000;path=/;SameSite=Lax'; } catch (_) {}
+    const now = Date.now();
+    try { localStorage.setItem(PLAYED_KEY, JSON.stringify({ id: prizeId, at: now })); } catch (_) {}
+    try { document.cookie = PLAYED_KEY + '=' + now + ';max-age=31536000;path=/;SameSite=Lax'; } catch (_) {}
+  }
+  function isWithinCooldown(at) {
+    const t = Number(at);
+    return Number.isFinite(t) && t > 0 && (Date.now() - t) < COOLDOWN_MS;
   }
   function hasPlayed() {
-    if (getPlayed()) return true;
-    try { return document.cookie.split('; ').some((c) => c.indexOf(PLAYED_KEY + '=') === 0); } catch (_) { return false; }
+    const p = getPlayed();
+    if (p && isWithinCooldown(p.at)) return true;
+    try {
+      const entry = document.cookie.split('; ').find((c) => c.indexOf(PLAYED_KEY + '=') === 0);
+      if (entry && isWithinCooldown(entry.split('=')[1])) return true;
+    } catch (_) {}
+    return false;
   }
   function lockWheel() {
     centerSpinBtn.disabled = bottomSpinBtn.disabled = true;
-    bottomSpinLabel.textContent = 'لقد استخدمت محاولتك ✔';
+    bottomSpinLabel.textContent = 'لقد استخدمت محاولتك ✔ — حاول بعد 24 ساعة';
   }
 
   PRIZES.forEach((p) => {
