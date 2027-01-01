@@ -46,16 +46,14 @@ fun Preview(
     onPicked: () -> Unit,
     fileOfPicked: (Layer) -> File,
     modifier: Modifier,
-    speed: Float = 1f,
-    tracking: Boolean = false,
-    onTrackStart: () -> Boolean = { false },
-    onTrackEnd: () -> Unit = {},
+    onEditStart: () -> Unit = {},
     now: () -> Long = { positionMs },
 ) {
     val current by rememberUpdatedState(project)
     val selected by rememberUpdatedState(selectedId)
     val change by rememberUpdatedState(onTransform)
     val clock by rememberUpdatedState(now)
+    val editing by rememberUpdatedState(onEditStart)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Box(Modifier.aspectRatio(project.ratio.width.toFloat() / project.ratio.height).background(Color.Black)) {
@@ -65,26 +63,28 @@ fun Preview(
                 )
                 AndroidView(
                     factory = { LayersView(it) },
-                    update = { it.show(project.layers, fileOf, positionMs, playing, speed) },
+                    update = { it.show(project.layers, fileOf, positionMs, playing) },
                     modifier = Modifier.fillMaxSize(),
                 )
                 val target = project.layer(selectedId)
                 if (picking && target != null) {
                     Eyedropper(target, fileOfPicked(target), positionMs, { change(it) }, onPicked)
-                } else if (tracking && target != null) {
-                    TrackPad(target, clock, { change(it) }, onTrackStart, onTrackEnd)
                 } else {
                     Box(
-                        Modifier.fillMaxSize().pointerInput(Unit) {
+                        Modifier.fillMaxSize().testTag("preview").pointerInput(Unit) {
                             detectTransformGestures { _, pan, zoom, rotation ->
                                 val l = current.layer(selected) ?: return@detectTransformGestures
-                                val seen = l.at(clock())
-                                val dx = (seen.x + pan.x / size.width).coerceIn(-0.5f, 1.5f) - seen.x
-                                val dy = (seen.y + pan.y / size.height).coerceIn(-0.5f, 1.5f) - seen.y
+                                editing()
+                                val at = clock()
+                                if (!l.visibleAt(at)) return@detectTransformGestures
+                                val seen = l.at(at)
                                 change(
-                                    l.moved(dx, dy).copy(
-                                        scale = (l.scale * zoom).coerceIn(0.05f, 8f),
-                                        rotation = l.rotation + rotation,
+                                    l.place(
+                                        at,
+                                        (seen.x + pan.x / size.width).coerceIn(-0.5f, 1.5f),
+                                        (seen.y + pan.y / size.height).coerceIn(-0.5f, 1.5f),
+                                        (seen.scale * zoom).coerceIn(0.05f, 8f),
+                                        seen.rotation + rotation,
                                     ),
                                 )
                             }
@@ -94,76 +94,6 @@ fun Preview(
             }
         }
     }
-}
-
-/**
- * Finger tracking: while the finger is down the video plays and the layer's position is recorded.
- * The layer keeps its distance from the finger, so it does not jump to where the screen is touched.
- */
-@Composable
-private fun TrackPad(
-    layer: Layer,
-    now: () -> Long,
-    onChange: (Layer) -> Unit,
-    onStart: () -> Boolean,
-    onEnd: () -> Unit,
-) {
-    val current by rememberUpdatedState(layer)
-    val clock by rememberUpdatedState(now)
-    val change by rememberUpdatedState(onChange)
-    val start by rememberUpdatedState(onStart)
-    val end by rememberUpdatedState(onEnd)
-    var target by remember { mutableStateOf<Offset?>(null) }
-    var down by remember { mutableStateOf(false) }
-
-    LaunchedEffect(down) {
-        if (!down) return@LaunchedEffect
-        val before = current
-        val taken = ArrayList<Key>()
-        try {
-            while (true) {
-                val at = target ?: break
-                val t = (clock() - before.startMs).coerceAtLeast(0)
-                // A video layer cannot be longer than its file.
-                if (before.kind == Kind.VIDEO && t > before.sourceMs) break
-                if (taken.isEmpty() || t > taken.last().t) taken.add(Key(t, at.x, at.y))
-                // The old path after "now" is held back until the finger lifts, so it cannot pull the layer.
-                val path = before.path.filter { it.t < taken.first().t } + taken
-                change(current.copy(path = path, durationMs = maxOf(current.durationMs, t + 1), x = at.x, y = at.y))
-                kotlinx.coroutines.delay(33)
-            }
-        } finally {
-            if (taken.isNotEmpty()) change(current.copy(path = mergePath(before.path, taken)))
-            end()
-        }
-    }
-
-    Box(
-        Modifier.fillMaxSize().testTag("trackpad").border(3.dp, Color(0xFFFF5C7A)).pointerInput(Unit) {
-            awaitEachGesture {
-                val first = awaitFirstDown()
-                if (!start()) return@awaitEachGesture
-                val placed = current.at(clock())
-                var spot = Offset(placed.x, placed.y)
-                var last = first.position
-                target = spot
-                down = true
-                while (true) {
-                    val c = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
-                    spot = Offset(
-                        (spot.x + (c.position.x - last.x) / size.width).coerceIn(-0.5f, 1.5f),
-                        (spot.y + (c.position.y - last.y) / size.height).coerceIn(-0.5f, 1.5f),
-                    )
-                    last = c.position
-                    target = spot
-                    c.consume()
-                    if (!c.pressed) break
-                }
-                down = false
-                end()
-            }
-        },
-    )
 }
 
 /**
@@ -244,10 +174,6 @@ fun LayerPanel(
     busy: Boolean,
     picking: Boolean,
     onPicking: (Boolean) -> Unit,
-    tracking: Boolean,
-    onTracking: (Boolean) -> Unit,
-    speed: Float,
-    onSpeed: (Float) -> Unit,
     onChange: (Project) -> Unit,
 ) {
     val layer = project.layer(selectedId) ?: return
@@ -267,36 +193,22 @@ fun LayerPanel(
             },
             enabled = !busy && positionMs > layer.startMs,
         ) { Text("انهِ هنا") }
-        TextButton(onClick = { set(layer.copy(x = 0.5f, y = 0.5f, scale = 1f, rotation = 0f, path = emptyList())) }, enabled = !busy) { Text("ملء") }
+        TextButton(onClick = { set(layer.place(positionMs, 0.5f, 0.5f, 1f, 0f)) }, enabled = !busy) { Text("ملء") }
         TextButton(
             onClick = { onChange(project.copy(layers = project.layers.filter { it.id != layer.id })) },
             enabled = !busy,
         ) { Text("حذف الطبقة") }
     }
 
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { onTracking(!tracking) }, enabled = !busy) {
-            Text(if (tracking) "تم التتبع" else "تتبع بالإصبع")
+    Text(
+        if (layer.path.isEmpty()) "للتتبع: اضغط ◇+ ، حط الطبقة فوق الهدف، قدّم الفيديو شوية، ثم حرّكها."
+        else "${layer.path.size} نقطة · قدّم الفيديو وحرّك الطبقة لإضافة نقطة",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+    )
+    if (layer.path.isNotEmpty()) {
+        TextButton(onClick = { set(layer.at(positionMs).copy(path = emptyList())) }, enabled = !busy) {
+            Text("مسح كل النقاط")
         }
-        if (tracking) {
-            listOf(1f to "سرعة عادية", 0.5f to "بطيء ½", 0.25f to "أبطأ ¼").forEach { (v, label) ->
-                FilterChip(
-                    selected = speed == v, onClick = { onSpeed(v) }, label = { Text(label) },
-                    modifier = Modifier.padding(horizontal = 3.dp),
-                )
-            }
-        }
-        if (layer.path.isNotEmpty()) {
-            TextButton(onClick = { set(layer.at(positionMs).copy(path = emptyList())) }, enabled = !busy) {
-                Text("مسح التتبع")
-            }
-        }
-    }
-    if (tracking) {
-        Text(
-            "ضع إصبعك على المعاينة واسحب: يشتغل الفيديو وتلحق الطبقة إصبعك. ارفعه للتوقف.",
-            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
-        )
     }
 
     val chroma = layer.chroma

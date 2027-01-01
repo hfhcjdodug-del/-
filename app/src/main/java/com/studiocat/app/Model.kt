@@ -25,13 +25,11 @@ data class Chroma(
     val spill: Float = 0.10f,
 )
 
-/** One recorded finger position; [t] counts from the layer's start. */
-data class Key(val t: Long, val x: Float, val y: Float)
+/** A keyframe: where the layer is at [t], counted from the layer's start. */
+data class Key(val t: Long, val x: Float, val y: Float, val scale: Float, val rotation: Float)
 
-/** A fresh recording replaces the part of the old path that it covers. */
-fun mergePath(old: List<Key>, new: List<Key>): List<Key> =
-    if (new.isEmpty()) old
-    else old.filter { it.t < new.first().t } + new + old.filter { it.t > new.last().t }
+/** Edits closer than this to a keyframe change that keyframe. */
+const val KEY_SNAP_MS = 50L
 
 /**
  * A video or image drawn above the clips. [x], [y] are the centre as a fraction of the canvas
@@ -53,22 +51,45 @@ data class Layer(
     val chroma: Chroma = Chroma(),
     val path: List<Key> = emptyList(),
 ) {
-    /** The layer as placed at timeline position [ms], following the recorded path if there is one. */
+    /** The layer as placed at timeline position [ms], moving smoothly between keyframes. */
     fun at(ms: Long): Layer {
         if (path.isEmpty()) return this
         val t = ms - startMs
         val next = path.indexOfFirst { it.t > t }
-        if (next == 0) return copy(x = path[0].x, y = path[0].y)
-        if (next < 0) return copy(x = path.last().x, y = path.last().y)
+        fun placed(k: Key) = copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation)
+        if (next == 0) return placed(path.first())
+        if (next < 0) return placed(path.last())
         val a = path[next - 1]
         val b = path[next]
         val f = (t - a.t).toFloat() / (b.t - a.t)
-        return copy(x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f)
+        fun mix(from: Float, to: Float) = from + (to - from) * f
+        return copy(x = mix(a.x, b.x), y = mix(a.y, b.y), scale = mix(a.scale, b.scale), rotation = mix(a.rotation, b.rotation))
     }
 
-    /** Moves the layer together with its whole path. */
-    fun moved(dx: Float, dy: Float) =
-        copy(x = x + dx, y = y + dy, path = path.map { Key(it.t, it.x + dx, it.y + dy) })
+    /** The keyframe at timeline position [ms], or null. */
+    fun keyAt(ms: Long): Key? =
+        path.filter { kotlin.math.abs(it.t - (ms - startMs)) <= KEY_SNAP_MS }
+            .minByOrNull { kotlin.math.abs(it.t - (ms - startMs)) }
+
+    private fun withKey(ms: Long, x: Float, y: Float, scale: Float, rotation: Float): Layer {
+        val old = keyAt(ms)
+        val key = Key(old?.t ?: (ms - startMs).coerceAtLeast(0), x, y, scale, rotation)
+        return copy(path = (path.filter { it != old } + key).sortedBy { it.t })
+    }
+
+    /** Places the layer at [ms]. Once it has a keyframe, placing it at a new time adds another. */
+    fun place(ms: Long, x: Float, y: Float, scale: Float, rotation: Float): Layer =
+        if (path.isEmpty()) copy(x = x, y = y, scale = scale, rotation = rotation)
+        else withKey(ms, x, y, scale, rotation)
+
+    /** Adds a keyframe at [ms], or removes the one that is there. */
+    fun toggleKey(ms: Long): Layer {
+        val now = at(ms)
+        val old = keyAt(ms) ?: return withKey(ms, now.x, now.y, now.scale, now.rotation)
+        val left = path.filter { it != old }
+        // Without keyframes the layer stays where it was just seen.
+        return if (left.isEmpty()) now.copy(path = left) else copy(path = left)
+    }
 
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
 

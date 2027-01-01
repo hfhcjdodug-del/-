@@ -105,7 +105,9 @@ class LayersTest {
         val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
         val layer = Layer(
             "l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 2_000, scale = 0.25f,
-            path = listOf(Key(0, 0.25f, 0.5f), Key(500, 0.25f, 0.5f), Key(1_500, 0.75f, 0.5f)),
+            path = listOf(
+                Key(0, 0.25f, 0.5f, 0.25f, 0f), Key(500, 0.25f, 0.5f, 0.25f, 0f), Key(1_500, 0.75f, 0.5f, 0.25f, 0f),
+            ),
         )
         val out = export(Project("p", "t", listOf(clip), listOf(layer)), dir, "path.mp4")
         pixel(out, 200, 160, 180).let { assertTrue("start, left: ${name(it)}", isRed(it)) }
@@ -211,6 +213,44 @@ class LayersTest {
             settle()
             val start = store.load(created.id)!!.layers[0].startMs
             assertTrue("start is $start", start > 200)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    /** Add a keyframe, move forward in time, drag the layer: a second keyframe appears. */
+    @Test fun draggingAtANewTimeAddsAKeyframe() {
+        val store = Store(context)
+        val created = store.create("key-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            image(File(store.dir(created.id), "red.png"), Color.RED)
+            val clip = Clip("a", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 1_000)
+            val layer = Layer("l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 2_000, scale = 0.3f)
+            store.save(created.copy(clips = listOf(clip, clip.copy(id = "b")), layers = listOf(layer)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("key-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithText("⇆ طبقة 1").performClick()
+            settle()
+            compose.onNodeWithTag("key").performClick()
+            settle()
+            assertTrue("first key", store.load(created.id)!!.layers[0].path.size == 1)
+            // Tapping the second clip moves the playhead there, and deselects the layer.
+            compose.onNodeWithText("2 · ", substring = true).performClick()
+            settle()
+            compose.onNodeWithText("⇆ طبقة 1").performClick()
+            settle()
+            compose.onNodeWithTag("preview").performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(10f, 0f)) }
+                up()
+            }
+            settle()
+            settle()
+            val path = store.load(created.id)!!.layers[0].path
+            assertTrue("path is $path", path.size == 2 && path[1].t > 500 && path[1].x > path[0].x)
         } finally {
             store.delete(created.id)
         }

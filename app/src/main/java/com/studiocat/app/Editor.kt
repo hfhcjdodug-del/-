@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -48,8 +49,6 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var exporter by remember { mutableStateOf<Transformer?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
-    var tracking by remember { mutableStateOf(false) }
-    var speed by remember { mutableFloatStateOf(1f) }
     var trimming by remember { mutableStateOf(false) }
     var choosingQuality by remember { mutableStateOf(false) }
     var savedSize by remember { mutableStateOf("") }
@@ -157,25 +156,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         player.seekTo(i, (ms - offset).coerceIn(0, project.clips[i].durationMs))
     }
 
-    fun setTracking(on: Boolean) {
-        player.pause()
-        tracking = on
-        picking = false
-        if (!on) speed = 1f
-        val layer = project.layer(selectedLayer) ?: return
-        // Recording starts where the layer is on screen.
-        if (on && !layer.visibleAt(now())) seekTimeline(layer.startMs)
-    }
-
     fun selectLayer(id: String?) {
-        if (tracking) setTracking(false)
         picking = false
         selectedLayer = id
     }
 
     fun startExport(quality: Quality) {
         player.pause()
-        tracking = false
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
         progress = 0
         try {
@@ -237,23 +224,37 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             onPicked = { picking = false },
             fileOfPicked = { store.media(project.id, it) },
             modifier = Modifier.fillMaxWidth().weight(1f),
-            speed = speed,
-            tracking = tracking,
-            onTrackStart = {
-                val layer = project.layer(selectedLayer)
-                val at = now()
-                if (layer == null || at < layer.startMs || at >= project.durationMs - MIN_CLIP_MS) {
-                    message = "قدّم المؤشر إلى داخل وقت الطبقة ثم اسحب"
-                    false
-                } else {
-                    player.setPlaybackSpeed(speed)
-                    player.play()
-                    true
-                }
-            },
-            onTrackEnd = { player.pause(); player.setPlaybackSpeed(1f) },
+            onEditStart = { if (player.isPlaying) player.pause() },
             now = { now() },
         )
+        trackedLayer?.let { layer ->
+            // Keyframe controls; left to right like the timeline below them.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    val t = positionMs - layer.startMs
+                    val before = layer.path.lastOrNull { it.t < t - KEY_SNAP_MS }
+                    val after = layer.path.firstOrNull { it.t > t + KEY_SNAP_MS }
+                    TextButton(
+                        onClick = { before?.let { player.pause(); seekTimeline(layer.startMs + it.t) } },
+                        enabled = !busy && before != null,
+                    ) { Text("◀ ◆") }
+                    FilledTonalButton(
+                        onClick = {
+                            player.pause()
+                            val at = now()
+                            if (layer.visibleAt(at)) project = project.replace(layer.toggleKey(at))
+                            else message = "قدّم المؤشر إلى داخل وقت الطبقة"
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("key"),
+                    ) { Text(if (layer.keyAt(positionMs) == null) "◇+ نقطة" else "◇− حذف النقطة") }
+                    TextButton(
+                        onClick = { after?.let { player.pause(); seekTimeline(layer.startMs + it.t) } },
+                        enabled = !busy && after != null,
+                    ) { Text("◆ ▶") }
+                }
+            }
+        }
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"), Modifier.weight(1f))
             FilledIconButton(
@@ -294,7 +295,6 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     busy = busy,
                     picking = picking,
                     onPicking = { on ->
-                        if (on && tracking) setTracking(false)
                         picking = on
                         val layer = project.layer(selectedLayer)
                         if (on && layer != null) {
@@ -303,10 +303,6 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                             if (!layer.visibleAt(positionMs)) seekTimeline(layer.startMs)
                         }
                     },
-                    tracking = tracking,
-                    onTracking = { setTracking(it) },
-                    speed = speed,
-                    onSpeed = { speed = it },
                     onChange = { update(it) },
                 )
             }

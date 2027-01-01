@@ -56,7 +56,7 @@ class Store(private val context: Context) {
                     .put("smoothness", it.chroma.smoothness.toDouble())
                     .put("spill", it.chroma.spill.toDouble())
                     .put("path", JSONArray().also { a ->
-                        it.path.forEach { k -> a.put(JSONArray().put(k.t).put(k.x.toDouble()).put(k.y.toDouble())) }
+                        it.path.forEach { k -> a.put(JSONArray().put(k.t).put(k.x.toDouble()).put(k.y.toDouble()).put(k.scale.toDouble()).put(k.rotation.toDouble())) }
                     }),
             )
         }
@@ -95,7 +95,10 @@ class Store(private val context: Context) {
                 o.optJSONArray("path")?.let { a ->
                     (0 until a.length()).map { j ->
                         val k = a.getJSONArray(j)
-                        Key(k.getLong(0), k.getDouble(1).toFloat(), k.getDouble(2).toFloat())
+                        Key(
+                            k.getLong(0), k.getDouble(1).toFloat(), k.getDouble(2).toFloat(),
+                            k.optDouble(3, f("scale").toDouble()).toFloat(), k.optDouble(4, f("rotation").toDouble()).toFloat(),
+                        )
                     }
                 }.orEmpty(),
             )

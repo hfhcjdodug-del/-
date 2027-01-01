@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -111,10 +112,19 @@ fun Timeline(
                                             move(layer.id, (from + (moved / pxPerMs).toLong()).coerceIn(0, last))
                                         }
                                     }
-                                    .padding(horizontal = 8.dp),
+                                ,
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                Text("⇆ طبقة ${i + 1}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Text(
+                                    "⇆ طبقة ${i + 1}", Modifier.padding(horizontal = 8.dp),
+                                    style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                )
+                                layer.path.forEach { key ->
+                                    Box(
+                                        Modifier.offset(x = length(key.t) - 4.dp).align(Alignment.BottomStart)
+                                            .padding(bottom = 2.dp).size(8.dp).rotate(45f).background(Color.White),
+                                    )
+                                }
                             } }
                         }
                     }

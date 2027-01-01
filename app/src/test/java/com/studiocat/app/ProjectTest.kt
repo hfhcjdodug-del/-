@@ -30,22 +30,31 @@ class ProjectTest {
         assertEquals(two, two.move(0, -1))
     }
 
-    @Test fun layerFollowsItsRecordedPath() {
-        val layer = Layer(
-            "l", "x", Kind.IMAGE, 100, 50, 1_000, 1_000, 2_000,
-            path = listOf(Key(0, 0.2f, 0.2f), Key(1_000, 0.6f, 0.4f)),
-        )
-        assertEquals(0.4f, layer.at(1_500).x, 0.001f)
-        assertEquals(0.3f, layer.at(1_500).y, 0.001f)
+    private val still = Layer("l", "x", Kind.IMAGE, 100, 50, 1_000, 1_000, 2_000)
+
+    @Test fun layerMovesSmoothlyBetweenKeyframes() {
+        val layer = still.copy(path = listOf(Key(0, 0.2f, 0.2f, 0.5f, 0f), Key(1_000, 0.6f, 0.4f, 1f, 90f)))
+        val mid = layer.at(1_500)
+        assertEquals(0.4f, mid.x, 0.001f)
+        assertEquals(0.3f, mid.y, 0.001f)
+        assertEquals(0.75f, mid.scale, 0.001f)
+        assertEquals(45f, mid.rotation, 0.001f)
         assertEquals(0.2f, layer.at(0).x, 0.001f)
         assertEquals(0.6f, layer.at(2_900).x, 0.001f)
-        assertEquals(0.7f, layer.moved(0.1f, 0f).at(2_900).x, 0.001f)
     }
 
-    @Test fun newRecordingReplacesOnlyWhatItCovers() {
-        val old = listOf(0L, 100L, 200L, 300L).map { Key(it, 0f, 0f) }
-        val new = listOf(Key(90, 1f, 1f), Key(210, 1f, 1f))
-        assertEquals(listOf(0L, 90L, 210L, 300L), mergePath(old, new).map { it.t })
+    @Test fun placingAfterTheFirstKeyframeAddsAnother() {
+        assertEquals(0, still.place(1_200, 0.1f, 0.1f, 1f, 0f).path.size)
+        val one = still.toggleKey(1_000)
+        val two = one.place(1_500, 0.9f, 0.5f, 0.6f, 0f)
+        assertEquals(listOf(0L, 500L), two.path.map { it.t })
+        // Close to a keyframe changes it instead of adding one.
+        assertEquals(listOf(0L, 500L), two.place(1_530, 0.8f, 0.5f, 0.6f, 0f).path.map { it.t })
+        assertEquals(listOf(0L), two.toggleKey(1_500).path.map { it.t })
+        // Removing the last one keeps the layer where it was.
+        val none = two.toggleKey(1_000).toggleKey(1_500)
+        assertEquals(0, none.path.size)
+        assertEquals(0.9f, none.x, 0.001f)
     }
 
     @Test fun exportSizesFollowTheRatio() {
