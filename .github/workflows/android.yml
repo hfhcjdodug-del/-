@@ -34,3 +34,20 @@ jobs:
           api-level: 30
           arch: x86_64
           script: ./gradlew connectedDebugAndroidTest --stacktrace
+  release:
+    needs: [build, device-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: StudioCat-apk }
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.0
+        run: |
+          mv app-debug.apk StudioCat.apk
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - المرحلة الأولى"
+          gh release upload "$TAG" StudioCat.apk -R "$GITHUB_REPOSITORY" --clobber
