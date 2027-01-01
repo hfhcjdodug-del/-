@@ -13,6 +13,8 @@ android {
         versionCode = 10
         versionName = "0.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // A stuck test fails with its stack instead of hanging the whole run.
+        testInstrumentationRunnerArguments["timeout_msec"] = "240000"
     }
     // A fixed test key so each build installs over the previous one. Use a private key for a store release.
     signingConfigs {
