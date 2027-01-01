@@ -424,24 +424,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             }
         }
         Row(
-            Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState()).padding(4.dp),
+            Modifier.fillMaxWidth().testTag("toolbar").background(Panel).horizontalScroll(rememberScrollState()).padding(4.dp),
         ) {
             ToolButton(Icons.add, "استيراد", !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
-            ToolButton(Icons.layers, "تركيب", !busy && project.clips.isNotEmpty()) {
-                selectLayer(null)
-                layerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-            }
-            ToolButton(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
-                selectLayer(null)
-                svgaPicker.launch(arrayOf("*/*"))
-            }
-            ToolButton(Icons.music, "موسيقى", !busy && project.clips.isNotEmpty()) {
-                selectLayer(null)
-                audioPicker.launch(arrayOf("audio/*"))
-            }
-            ToolButton(Icons.mute, if (project.videoVolume > 0f) "كتم الفيديو" else "صوت الفيديو", !busy && project.clips.isNotEmpty()) {
-                update(project.copy(videoVolume = if (project.videoVolume > 0f) 0f else 1f))
-            }
             val song = selectedAudio?.takeIf { id -> project.audios.any { it.id == id } }
             ToolButton(Icons.split, "تقسيم", !busy && (hasClip || trackedLayer != null || song != null)) {
                 player.pause()
@@ -462,6 +447,21 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 selectLayer(null)
                 trimming = false
                 styling = !styling
+            }
+            ToolButton(Icons.layers, "تركيب", !busy && project.clips.isNotEmpty()) {
+                selectLayer(null)
+                layerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+            ToolButton(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
+                selectLayer(null)
+                svgaPicker.launch(arrayOf("*/*"))
+            }
+            ToolButton(Icons.music, "موسيقى", !busy && project.clips.isNotEmpty()) {
+                selectLayer(null)
+                audioPicker.launch(arrayOf("audio/*"))
+            }
+            ToolButton(Icons.mute, if (project.videoVolume > 0f) "كتم الفيديو" else "صوت الفيديو", !busy && project.clips.isNotEmpty()) {
+                update(project.copy(videoVolume = if (project.videoVolume > 0f) 0f else 1f))
             }
             ToolButton(Icons.trim, "قص", !busy && hasClip) { selectLayer(null); styling = false; trimming = !trimming }
             ToolButton(Icons.earlier, "تقديم", !busy && selected > 0) {

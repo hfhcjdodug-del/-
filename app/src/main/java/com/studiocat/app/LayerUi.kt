@@ -275,8 +275,6 @@ fun LayerPanel(
         ) { Text("حذف الطبقة") }
     }
 
-    Chips("دخولية", Entrance.entries, layer.entrance, { it.label }, busy) { set(layer.copy(entrance = it)) }
-
     Text(
         if (layer.path.isEmpty()) "للتتبع: اضغط ◇+ ، حط الطبقة فوق الهدف، قدّم الفيديو شوية، ثم حرّكها."
         else "${layer.path.size} نقطة · قدّم الفيديو وحرّك الطبقة لإضافة نقطة",
@@ -298,33 +296,35 @@ fun LayerPanel(
             onPicking(it)
         }, enabled = !busy)
     }
-    if (!chroma.enabled) return
-    if (picking) {
-        Text("المس اللون على المعاينة أو اسحب إصبعك عليه", color = MaterialTheme.colorScheme.primary)
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        KEY_COLORS.forEach { c ->
-            Box(
-                Modifier.padding(4.dp).size(32.dp).background(Color(c))
-                    .border(
-                        if (chroma.color == c) 3.dp else 1.dp,
-                        if (chroma.color == c) MaterialTheme.colorScheme.primary else Color.Gray,
-                    )
-                    .clickable { set(layer.copy(chroma = chroma.copy(color = c))) },
-            )
+    if (chroma.enabled) {
+        if (picking) {
+            Text("المس اللون على المعاينة أو اسحب إصبعك عليه", color = MaterialTheme.colorScheme.primary)
         }
-        Box(Modifier.padding(4.dp).size(32.dp).background(Color(chroma.color)).border(1.dp, Color.Gray))
-        TextButton(onClick = { onPicking(!picking) }, enabled = !busy) {
-            Text(if (picking) "إلغاء القطّارة" else "قطّارة: المس اللون")
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            KEY_COLORS.forEach { c ->
+                Box(
+                    Modifier.padding(4.dp).size(32.dp).background(Color(c))
+                        .border(
+                            if (chroma.color == c) 3.dp else 1.dp,
+                            if (chroma.color == c) MaterialTheme.colorScheme.primary else Color.Gray,
+                        )
+                        .clickable { set(layer.copy(chroma = chroma.copy(color = c))) },
+                )
+            }
+            Box(Modifier.padding(4.dp).size(32.dp).background(Color(chroma.color)).border(1.dp, Color.Gray))
+            TextButton(onClick = { onPicking(!picking) }, enabled = !busy) {
+                Text(if (picking) "إلغاء القطّارة" else "قطّارة: المس اللون")
+            }
         }
+        @Composable
+        fun control(label: String, value: Float, max: Float, apply: (Float) -> Chroma) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Slider(value = value, onValueChange = { set(layer.copy(chroma = apply(it))) }, valueRange = 0f..max, enabled = !busy)
+        }
+        control("قوة الإزالة", chroma.similarity, 0.6f) { chroma.copy(similarity = it) }
+        control("نعومة الحواف", chroma.smoothness, 0.4f) { chroma.copy(smoothness = it) }
+        control("إزالة انعكاس اللون", chroma.spill, 0.4f) { chroma.copy(spill = it) }
     }
-    @Composable
-    fun control(label: String, value: Float, max: Float, apply: (Float) -> Chroma) {
-        Text(label, style = MaterialTheme.typography.bodySmall)
-        Slider(value = value, onValueChange = { set(layer.copy(chroma = apply(it))) }, valueRange = 0f..max, enabled = !busy)
-    }
-    control("قوة الإزالة", chroma.similarity, 0.6f) { chroma.copy(similarity = it) }
-    control("نعومة الحواف", chroma.smoothness, 0.4f) { chroma.copy(smoothness = it) }
-    control("إزالة انعكاس اللون", chroma.spill, 0.4f) { chroma.copy(spill = it) }
+    Chips("دخولية", Entrance.entries, layer.entrance, { it.label }, busy) { set(layer.copy(entrance = it)) }
 
 }

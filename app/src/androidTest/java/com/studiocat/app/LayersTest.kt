@@ -1,5 +1,7 @@
 package com.studiocat.app
 
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.swipeLeft
 import org.junit.Assert.assertEquals
 import kotlin.math.abs
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -350,7 +352,8 @@ class LayersTest {
     // One editor per test: recreating the activity under an open editor never goes idle.
     private fun filterColoursPreview(video: Boolean) {
         val store = Store(context)
-        val created = store.create("fx-test")
+        val name = if (video) "fx-video" else "fx-picture"
+        val created = store.create(name)
         try {
             val dir = store.dir(created.id)
             image(File(dir, "red.png"), Color.RED)
@@ -361,10 +364,10 @@ class LayersTest {
             }
             store.save(created.copy(clips = listOf(clip)))
             compose.activityRule.scenario.recreate()
-            compose.onNodeWithText("fx-test").performClick()
+            compose.onNodeWithText(name).performClick()
             compose.mainClock.autoAdvance = false
             settle()
-            compose.onNodeWithText("مؤثرات").performScrollTo().performClick()
+            compose.onNodeWithText("مؤثرات").performClick()
             settle()
             compose.onNodeWithText("أبيض وأسود").performClick()
             settle()
@@ -373,6 +376,31 @@ class LayersTest {
             val at = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow.center
             val seen = instrumentation.uiAutomation.takeScreenshot().getPixel(at.x.toInt(), at.y.toInt())
             assertTrue("preview: ${name(seen)}", Color.red(seen) in 50..110 && abs(Color.red(seen) - Color.green(seen)) < 25)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    /** Scrolling the tools by finger must work and leave the editor responsive. */
+    @Test fun swipingTheToolbarReachesTheLastTool() {
+        val store = Store(context)
+        val created = store.create("toolbar-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
+            store.save(created.copy(clips = listOf(clip, clip.copy(id = "c"))))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("toolbar-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            repeat(3) {
+                compose.onNodeWithTag("toolbar").performTouchInput { swipeLeft() }
+                settle()
+            }
+            compose.onNodeWithText("حذف المقطع").assertIsDisplayed().performClick()
+            settle()
+            settle()
+            assertEquals(1, store.load(created.id)!!.clips.size)
         } finally {
             store.delete(created.id)
         }
