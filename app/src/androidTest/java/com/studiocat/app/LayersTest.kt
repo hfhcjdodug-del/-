@@ -1,5 +1,6 @@
 package com.studiocat.app
 
+import androidx.compose.ui.test.onNodeWithContentDescription
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -283,6 +284,42 @@ class LayersTest {
             val seen = instrumentation.uiAutomation.takeScreenshot().getPixel(at.x.toInt(), at.y.toInt())
             compose.onNodeWithTag("timeline").performTouchInput { up() }
             assertTrue("preview while dragging: ${name(seen)}", isBlue(seen))
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    @Test fun musicBarDragsAndUndoBringsItBack() {
+        val store = Store(context)
+        val created = store.create("music-ui-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            // The bar only needs the saved lengths; the file itself may be unplayable.
+            File(store.dir(created.id), "song.audio").writeBytes(ByteArray(64))
+            val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 5_000)
+            val song = AudioTrack("m", "song.audio", "tone", 2_000, 0)
+            store.save(created.copy(clips = listOf(clip), audios = listOf(song)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("music-ui-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithText("♪ tone").performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(12f, 0f)) }
+                up()
+            }
+            settle()
+            settle()
+            val moved = store.load(created.id)!!.audios[0].startMs
+            assertTrue("start is $moved", moved > 200)
+            compose.onNodeWithContentDescription("تراجع").performClick()
+            settle()
+            settle()
+            assertTrue("after undo", store.load(created.id)!!.audios[0].startMs == 0L)
+            compose.onNodeWithContentDescription("إعادة").performClick()
+            settle()
+            settle()
+            assertTrue("after redo", store.load(created.id)!!.audios[0].startMs == moved)
         } finally {
             store.delete(created.id)
         }
