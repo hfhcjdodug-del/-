@@ -38,7 +38,7 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          script: ./gradlew connectedDebugAndroidTest --stacktrace || { find app/build/outputs/androidTest-results -name '*.xml' -exec grep -A25 '<failure' {} + ; adb logcat -d -s AndroidRuntime:E ExoPlayerImpl:E TransformerInternal:E | tail -60; exit 1; }
+          script: ./gradlew connectedDebugAndroidTest --stacktrace && adb logcat -d -s SvgaPerf || { find app/build/outputs/androidTest-results -name '*.xml' -exec grep -A25 '<failure' {} + ; adb logcat -d -s AndroidRuntime:E ExoPlayerImpl:E TransformerInternal:E | tail -60; exit 1; }
   release:
     needs: [build, device-test]
     runs-on: ubuntu-latest
@@ -50,9 +50,9 @@ jobs:
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.6.0
+          TAG: v0.7.0
         run: |
           mv app-debug.apk StudioCat.apk
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - تكبير الخط الزمني بإصبعين ومعاينة أثناء السحب"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - محرك SVGA جديد للمعاينة"
           gh release upload "$TAG" StudioCat.apk -R "$GITHUB_REPOSITORY" --clobber

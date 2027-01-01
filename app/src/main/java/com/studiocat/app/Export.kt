@@ -29,7 +29,7 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
             private var size = Size(1, 1)
             private val images = HashMap<String, Int>()
             private val videos = HashMap<String, VideoFrames>()
-            private val animations = HashMap<String, SvgaTexture>()
+            private val animations = HashMap<String, SvgaExport>()
 
             override fun configure(inputWidth: Int, inputHeight: Int) =
                 Size(inputWidth, inputHeight).also { size = it }
@@ -41,9 +41,9 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
                     // Decode first: it must not disturb the draw calls below.
                     val frames = layers.filter { it.visibleAt(ms) }.map { it.at(ms) }.map { layer ->
                         if (layer.kind == Kind.SVGA) {
-                            val svga = animations.getOrPut(layer.id) { SvgaTexture(SvgaMovie.load(fileOf(layer))) }
-                            svga.show(ms - layer.startMs)
-                            Triple(layer, svga.texture, FLIP)
+                            val svga = animations.getOrPut(layer.id) { SvgaExport(SvgaMovie.load(fileOf(layer))) }
+                            svga.show(ms - layer.startMs, layer.drawnSide(size.width, size.height))
+                            Triple(layer, svga.texture.id, FLIP)
                         } else if (layer.kind == Kind.IMAGE) {
                             val tex = images.getOrPut(layer.id) {
                                 val bitmap = loadImage(fileOf(layer), maxOf(size.width, size.height))

@@ -157,23 +157,58 @@ class Painter {
     }
 }
 
-/** An SVGA animation as a 2D texture, redrawn only when its frame changes. */
-class SvgaTexture(private val movie: SvgaMovie) {
-    private val bitmap = Bitmap.createBitmap(movie.width, movie.height, Bitmap.Config.ARGB_8888)
-    val texture = newTexture(GLES20.GL_TEXTURE_2D)
+/** A 2D texture that is refilled in place when the size is unchanged. */
+class BitmapTexture {
+    val id = newTexture(GLES20.GL_TEXTURE_2D)
+    private var width = 0
+    private var height = 0
+
+    fun upload(bitmap: Bitmap) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
+        if (bitmap.width == width && bitmap.height == height) {
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        } else {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            width = bitmap.width
+            height = bitmap.height
+        }
+    }
+
+    fun release() = GLES20.glDeleteTextures(1, intArrayOf(id), 0)
+}
+
+/** Longer side in pixels of the layer as drawn on a canvas. */
+fun Layer.drawnSide(canvasW: Int, canvasH: Int): Float {
+    val c = corners(canvasW, canvasH)
+    return maxOf(kotlin.math.hypot(c[2] - c[0], c[3] - c[1]), kotlin.math.hypot(c[4] - c[0], c[5] - c[1]))
+}
+
+/** Export side: every frame is drawn exactly, at the size it appears in the output. */
+class SvgaExport(private val movie: SvgaMovie) {
+    val texture = BitmapTexture()
+    private var bitmap: Bitmap? = null
     private var shown = -1
 
-    fun show(ms: Long) {
+    fun show(ms: Long, drawnSide: Float) {
+        // Stepped by 128 px, and capped so one frame stays within 16 MB.
+        val side = ((drawnSide.toInt() + 127) / 128 * 128).coerceIn(128, 2048)
+        val scale = side.toFloat() / maxOf(movie.width, movie.height)
+        val w = maxOf(1, (movie.width * scale).toInt())
+        val h = maxOf(1, (movie.height * scale).toInt())
+        val old = bitmap?.takeIf { it.width == w && it.height == h }
         val frame = movie.frameAt(ms)
-        if (frame == shown) return
-        movie.render(frame, bitmap)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        if (old != null && frame == shown) return
+        val target = old ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+            bitmap?.recycle()
+            bitmap = it
+        }
+        movie.render(frame, target)
+        texture.upload(target)
         shown = frame
     }
 
     fun release() {
-        GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
-        bitmap.recycle()
+        texture.release()
+        bitmap?.recycle()
     }
 }

@@ -54,6 +54,7 @@ class SvgaMovie private constructor(
     private val scale = minOf(1f, MAX_SIDE / maxOf(viewWidth, viewHeight))
     val width = maxOf(1, (viewWidth * scale).toInt())
     val height = maxOf(1, (viewHeight * scale).toInt())
+    private val mattes = sprites.filter { it.key.endsWith(".matte") }.associateBy { it.key }
     val durationMs: Long get() = maxOf(MIN_CLIP_MS, frames * 1000L / fps)
 
     /** Animations repeat when a layer lasts longer than one pass. */
@@ -62,8 +63,9 @@ class SvgaMovie private constructor(
     fun render(frame: Int, into: Bitmap) {
         into.eraseColor(0)
         val canvas = Canvas(into)
-        canvas.scale(scale, scale)
-        val mattes = sprites.filter { it.key.endsWith(".matte") }.associateBy { it.key }
+        // Draw at the size of the target: a small bitmap costs proportionally less.
+        canvas.scale(into.width / viewWidth, into.height / viewHeight)
+        val paint = Paint()
         var i = 0
         while (i < sprites.size) {
             val sprite = sprites[i]
@@ -71,22 +73,22 @@ class SvgaMovie private constructor(
             if (sprite.key.endsWith(".matte")) {
                 i++
             } else if (matte == null) {
-                draw(canvas, sprite, frame)
+                draw(canvas, sprite, frame, paint)
                 i++
             } else {
                 // Neighbouring sprites with the same matte share one mask pass.
                 val layer = canvas.saveLayer(null, null)
-                while (i < sprites.size && sprites[i].matteKey == sprite.matteKey) draw(canvas, sprites[i++], frame)
+                while (i < sprites.size && sprites[i].matteKey == sprite.matteKey) draw(canvas, sprites[i++], frame, paint)
                 val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
                 val masked = canvas.saveLayer(null, mask)
-                draw(canvas, matte, frame)
+                draw(canvas, matte, frame, paint)
                 canvas.restoreToCount(masked)
                 canvas.restoreToCount(layer)
             }
         }
     }
 
-    private fun draw(canvas: Canvas, sprite: Sprite, index: Int) {
+    private fun draw(canvas: Canvas, sprite: Sprite, index: Int, paint: Paint) {
         val f = sprite.frames.getOrNull(index) ?: return
         if (f.alpha <= 0f) return
         val alpha = (f.alpha.coerceAtMost(1f) * 255).toInt()
@@ -96,12 +98,16 @@ class SvgaMovie private constructor(
         val image = images[sprite.key.removeSuffix(".matte")] ?: images[sprite.key]
         if (image != null) {
             val dst = RectF(0f, 0f, if (f.w > 0) f.w else image.width.toFloat(), if (f.h > 0) f.h else image.height.toFloat())
-            canvas.drawBitmap(image, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { this.alpha = alpha })
+            paint.reset()
+            paint.flags = Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG
+            paint.alpha = alpha
+            canvas.drawBitmap(image, null, dst, paint)
         }
         for (shape in f.shapes) {
             val s = canvas.save()
             canvas.concat(shape.matrix)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.reset()
+            paint.flags = Paint.ANTI_ALIAS_FLAG
             shape.style.fill?.let {
                 paint.style = Paint.Style.FILL
                 paint.color = it

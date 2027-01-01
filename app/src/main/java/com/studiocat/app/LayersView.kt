@@ -1,5 +1,6 @@
 package com.studiocat.app
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.net.Uri
@@ -10,11 +11,15 @@ import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
+import android.view.Choreographer
 import android.view.Surface
 import android.view.TextureView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /** Transparent preview of the layers, drawn above the clip player with the export shader. */
@@ -25,7 +30,9 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         var surface: Surface? = null
         var player: ExoPlayer? = null
         var hasFrame = false
-        var svga: SvgaTexture? = null
+        var svga: SvgaFrames? = null
+        var image: BitmapTexture? = null
+        var shown: Pair<Int, Int>? = null
         val matrix = FloatArray(16)
     }
 
@@ -40,8 +47,17 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
     private var painter: Painter? = null
     private var width_ = 0
     private var height_ = 0
-    private var visible: List<Layer> = emptyList()
+    private var current: Scene? = null
     private val sources = HashMap<String, Source>()
+
+    private class Scene(val layers: List<Layer>, val files: Map<String, File>, val at: Long)
+
+    private val latest = AtomicReference<Scene?>(null)
+    private val redraw = AtomicBoolean(false)
+    private val budget = (context.getSystemService(ActivityManager::class.java).memoryClass * 1024L * 1024L / 2)
+        .coerceAtMost(128L * 1024 * 1024)
+    private val clock = Choreographer.getInstance()
+    private var shownAt = 0L
 
     // Main thread state, re-applied once GL is ready.
     private var layers: List<Layer> = emptyList()
@@ -83,36 +99,77 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
                 player.playWhenReady = playing
             }
         }
-        val now = layers.filter { it.visibleAt(positionMs) }.map { it.at(positionMs) }
-        val files = now.filter { it.kind == Kind.IMAGE }.associate { it.id to fileOf(it) }
-        val animations = now.filter { it.kind == Kind.SVGA }.associateWith { fileOf(it) }
-        val at = positionMs
-        gl.post {
-            visible = now
-            files.forEach { (id, file) ->
-                if (id !in sources) {
-                    val bitmap = runCatching { loadImage(file) }.getOrNull() ?: return@forEach
-                    sources[id] = Source().apply {
-                        texture = bitmapTexture(bitmap)
-                        FLIP.copyInto(matrix)
-                        hasFrame = true
-                    }
-                    bitmap.recycle()
+        paint(positionMs)
+        clock.removeFrameCallback(tick)
+        shownAt = SystemClock.uptimeMillis()
+        if (playing) clock.postFrameCallback(tick)
+    }
+
+    /**
+     * The editor reports the position about 30 times a second. While playing, animations and keyframes
+     * follow the display's refresh instead, so they move evenly.
+     */
+    private val tick = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!ready || !playing) return
+            val ahead = (SystemClock.uptimeMillis() - shownAt).coerceIn(0, 100)
+            paint(positionMs + ahead)
+            clock.postFrameCallback(this)
+        }
+    }
+
+    /** Hands the newest state to the GL thread; stale states that were not drawn yet are dropped. */
+    private fun paint(at: Long) {
+        val now = layers.filter { it.visibleAt(at) }.map { it.at(at) }
+        val files = now.filter { it.kind != Kind.VIDEO }.associate { it.id to fileOf(it) }
+        if (latest.getAndSet(Scene(now, files, at)) == null) gl.post(::apply)
+    }
+
+    private fun apply() {
+        val scene = latest.getAndSet(null) ?: return
+        current = scene
+        draw()
+    }
+
+    /** Several reasons to redraw arriving together cause one draw. */
+    private fun requestDraw() {
+        if (redraw.compareAndSet(false, true)) gl.post { redraw.set(false); draw() }
+    }
+
+    /** Loads what the scene needs and refreshes animation textures. */
+    private fun prepare(scene: Scene) {
+        scene.layers.forEach { layer ->
+            if (layer.kind == Kind.IMAGE && layer.id !in sources) {
+                val bitmap = runCatching { loadImage(scene.files.getValue(layer.id)) }.getOrNull() ?: return@forEach
+                sources[layer.id] = Source().apply {
+                    texture = bitmapTexture(bitmap)
+                    FLIP.copyInto(matrix)
+                    hasFrame = true
                 }
+                bitmap.recycle()
             }
-            animations.forEach { (layer, file) ->
+            if (layer.kind == Kind.SVGA) {
                 val source = sources[layer.id] ?: runCatching {
+                    val movie = SvgaMovie.load(scene.files.getValue(layer.id))
+                    val sharing = maxOf(1, scene.layers.count { it.kind == Kind.SVGA })
                     Source().apply {
-                        val animation = SvgaTexture(SvgaMovie.load(file))
-                        svga = animation
-                        texture = animation.texture
+                        svga = SvgaFrames(movie, budget / sharing, ::requestDraw)
+                        image = BitmapTexture()
+                        texture = image!!.id
                         FLIP.copyInto(matrix)
-                        hasFrame = true
                     }
                 }.getOrNull()?.also { sources[layer.id] = it } ?: return@forEach
-                source.svga?.show(at - layer.startMs)
+                val svga = source.svga!!
+                val side = SvgaFrames.previewSide(layer.drawnSide(width_, height_))
+                svga.request(svga.frameAt(scene.at - layer.startMs), side) { bitmap, frame ->
+                    val now = frame to bitmap.width
+                    if (source.shown != now) {
+                        source.image!!.upload(bitmap)
+                        source.shown = now
+                        source.hasFrame = true
+                    }
+                }
             }
-            draw()
         }
     }
 
@@ -130,7 +187,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
                     input.updateTexImage()
                     input.getTransformMatrix(source.matrix)
                     source.hasFrame = true
-                    draw()
+                    requestDraw()
                 }
             }, gl)
             sources[layer.id] = source
@@ -152,16 +209,19 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         sources.remove(id)?.let {
             it.surface?.release()
             it.input?.release()
-            it.svga?.release() ?: GLES20.glDeleteTextures(1, intArrayOf(it.texture), 0)
+            it.svga?.release()
+            GLES20.glDeleteTextures(1, intArrayOf(it.texture), 0)
         }
     }
 
     private fun draw() {
         val p = painter ?: return
+        val scene = current ?: return
+        prepare(scene)
         GLES20.glViewport(0, 0, width_, height_)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        visible.forEach { layer ->
+        scene.layers.forEach { layer ->
             val s = sources[layer.id] ?: return@forEach
             if (s.hasFrame) p.layer(layer, width_, height_, s.texture, s.matrix)
         }
@@ -197,6 +257,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         ready = false
+        clock.removeFrameCallback(tick)
         players.values.forEach { it.release() }
         players.clear()
         gl.post {

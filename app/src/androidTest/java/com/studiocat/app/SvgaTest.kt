@@ -78,4 +78,76 @@ class SvgaTest {
         }
         assertTrue("animation not visible: $lit", lit > 100)
     }
+
+    /** Logs drawing cost per frame, so a regression is visible in the CI log. */
+    @Test fun smallerTargetsAreCheaperToDraw() {
+        val movie = SvgaMovie.load(copy("rose.svga"))
+        fun time(divide: Int): Double {
+            val b = Bitmap.createBitmap(movie.width / divide, movie.height / divide, Bitmap.Config.ARGB_8888)
+            val count = minOf(movie.frames, 40)
+            val start = System.nanoTime()
+            repeat(count) { movie.render(it, b) }
+            return (System.nanoTime() - start) / 1e6 / count
+        }
+        time(1)
+        val full = time(1)
+        val quarter = time(4)
+        android.util.Log.i("SvgaPerf", "rose ${movie.width}x${movie.height}: full %.2f ms, quarter side %.2f ms".format(full, quarter))
+        assertTrue("full=$full quarter=$quarter", quarter < full)
+    }
+
+    @Test fun engineServesFramesAndCachesWithinBudget() {
+        val movie = SvgaMovie.load(copy("angel.svga"))
+        val side = 256
+        val oneFrame = side * side * 4L
+        val engine = SvgaFrames(movie, oneFrame * 6) {}
+        try {
+            var got = -1
+            for (wanted in 0 until minOf(movie.frames, 20)) {
+                val deadline = System.currentTimeMillis() + 10_000
+                do {
+                    engine.request(wanted, side) { bitmap, frame ->
+                        got = frame
+                        assertTrue(maxOf(bitmap.width, bitmap.height) <= side)
+                    }
+                    if (got != wanted) Thread.sleep(5)
+                } while (got != wanted && System.currentTimeMillis() < deadline)
+                assertTrue("frame $wanted never arrived", got == wanted)
+                assertTrue("cache too big: ${engine.cachedCount()}", engine.cachedCount() * oneFrame <= oneFrame * 12)
+            }
+        } finally {
+            engine.release()
+        }
+    }
+
+    /** An SVGA layer has to show up in the preview, not only in exports. */
+    @Test fun previewShowsAnAnimation() {
+        val store = Store(context)
+        val created = store.create("svga-preview")
+        val scenario = androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java)
+        try {
+            var view: LayersView? = null
+            val file = copy("angel.svga")
+            val movie = SvgaMovie.load(file)
+            val layer = Layer("l", file.name, Kind.SVGA, movie.width, movie.height, movie.durationMs, 0, 60_000, scale = 1f)
+            scenario.onActivity { activity ->
+                view = LayersView(activity).also { activity.setContentView(it) }
+                view!!.show(listOf(layer), { file }, 0, true)
+            }
+            var seen = 0
+            for (attempt in 1..20) {
+                Thread.sleep(500)
+                scenario.onActivity { view!!.show(listOf(layer), { file }, attempt * 500L, true) }
+                Thread.sleep(100)
+                var shot: Bitmap? = null
+                scenario.onActivity { shot = view!!.getBitmap(360, 640) }
+                seen = painted(shot!!)
+                if (seen > 500) break
+            }
+            assertTrue("preview stayed empty: $seen", seen > 500)
+        } finally {
+            scenario.close()
+            store.delete(created.id)
+        }
+    }
 }
