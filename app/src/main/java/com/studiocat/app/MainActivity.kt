@@ -65,7 +65,7 @@ private fun App() {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(p.name)
-                        Text("${p.clips.size} مقطع · ${time(p.durationMs)}", style = MaterialTheme.typography.bodySmall)
+                        Text("${p.clips.size} مقطع · ${ltr(time(p.durationMs))}", style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = { toDelete = p }) { Text("حذف") }
                 }
@@ -87,3 +87,6 @@ private fun App() {
 }
 
 fun time(ms: Long) = "%d:%02d.%d".format(java.util.Locale.US, ms / 60000, ms / 1000 % 60, ms / 100 % 10)
+
+/** Keeps "a / b" and "a - b" in left to right order inside Arabic text. */
+fun ltr(s: String) = "\u2066$s\u2069"

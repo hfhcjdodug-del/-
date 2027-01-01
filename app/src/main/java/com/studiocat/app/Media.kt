@@ -35,7 +35,13 @@ fun mediaItem(file: File, clip: Clip): MediaItem {
     return b.build()
 }
 
-fun composition(project: Project, fileOf: (Clip) -> File, width: Int, height: Int): Composition {
+fun composition(
+    project: Project,
+    fileOf: (Clip) -> File,
+    width: Int,
+    height: Int,
+    layerFileOf: (Layer) -> File = { error("no layer files") },
+): Composition {
     val frame = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
     val items = project.clips.map { clip ->
         val b = EditedMediaItem.Builder(mediaItem(fileOf(clip), clip))
@@ -45,7 +51,13 @@ fun composition(project: Project, fileOf: (Clip) -> File, width: Int, height: In
     }
     val sequence = EditedMediaItemSequence.Builder(items).build()
     // Images and muted videos have no audio track, so force one to keep mixed timelines valid.
-    return Composition.Builder(listOf(sequence)).experimentalSetForceAudioTrack(true).build()
+    val builder = Composition.Builder(listOf(sequence)).experimentalSetForceAudioTrack(true)
+    // Composition level effects see timeline timestamps, which is what layers are placed by.
+    if (project.layers.isNotEmpty()) {
+        val overlay = LayersEffect(project.layers, layerFileOf)
+        builder.setEffects(Effects(emptyList(), listOf(overlay)))
+    }
+    return builder.build()
 }
 
 /** Must be called on the main thread. */

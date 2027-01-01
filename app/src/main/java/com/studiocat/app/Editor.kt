@@ -16,8 +16,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -25,12 +27,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,6 +44,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var project by remember { mutableStateOf(initial) }
     var selected by remember { mutableIntStateOf(0) }
+    var selectedLayer by remember { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -62,8 +64,12 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     fun update(p: Project) {
         project = p
         selected = selected.coerceIn(0, maxOf(0, p.clips.lastIndex))
-        store.save(p)
+        if (p.layer(selectedLayer) == null) selectedLayer = null
     }
+    // Debounced, because dragging a layer changes the project on every touch event.
+    LaunchedEffect(project) { delay(300); store.save(project) }
+    val latest by rememberUpdatedState(project)
+    DisposableEffect(Unit) { onDispose { store.save(latest) } }
 
     // Rebuild the preview playlist whenever the clips change.
     LaunchedEffect(project.clips) {
@@ -77,8 +83,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 val i = player.currentMediaItemIndex
                 positionMs = project.offsetOf(i) + player.currentPosition
                 if (player.isPlaying) selected = i
+                playing = player.isPlaying
             }
-            delay(100)
+            delay(50)
         }
     }
     LaunchedEffect(exporter) {
@@ -101,12 +108,29 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
     }
 
+    val layerPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importing = true
+        val at = positionMs.coerceIn(0, maxOf(0, project.durationMs - MIN_CLIP_MS))
+        scope.launch {
+            val layer = withContext(Dispatchers.IO) { store.importLayer(project.id, uri, at) }
+            if (layer == null) message = "تعذر استيراد الملف" else {
+                project = project.copy(layers = project.layers + layer)
+                selectedLayer = layer.id
+            }
+            importing = false
+        }
+    }
+
     fun startExport() {
         player.pause()
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
         progress = 0
         try {
-            val comp = composition(project, { store.media(project.id, it) }, 1280, 720)
+            val comp = composition(
+                project, { store.media(project.id, it) }, project.ratio.width, project.ratio.height,
+                { store.media(project.id, it) },
+            )
             exporter = export(context.applicationContext, comp, out) { error ->
                 exporter = null
                 if (error != null) {
@@ -138,11 +162,29 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             Spacer(Modifier.weight(1f))
             Button(onClick = { startExport() }, enabled = !busy && project.clips.isNotEmpty()) { Text("تصدير MP4") }
         }
-        AndroidView(
-            factory = { PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false) } },
+        Preview(
+            player, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
+            onTransform = { layer -> project = project.replace(layer) },
             modifier = Modifier.fillMaxWidth().weight(1f),
         )
-        Text("${time(positionMs)} / ${time(project.durationMs)}")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = {
+                    if (player.isPlaying) player.pause() else {
+                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
+                        player.play()
+                    }
+                },
+                enabled = !busy && project.clips.isNotEmpty(),
+            ) { Text(if (playing) "إيقاف" else "تشغيل") }
+            Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"))
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = { update(project.copy(ratio = Ratio.entries[(project.ratio.ordinal + 1) % Ratio.entries.size])) },
+                enabled = !busy,
+            ) { Text(ltr(project.ratio.label)) }
+        }
+        Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
         // Timelines run left to right even in an Arabic interface.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(72.dp)) {
@@ -157,15 +199,25 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                                 if (i == selected) Modifier.border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary))
                                 else Modifier,
                             )
-                            .clickable { selected = i; player.seekTo(i, 0) },
+                            .clickable { selected = i; selectedLayer = null; player.seekTo(i, 0) },
                     )
                 }
             }
         }
-        if (hasClip) {
+        LayerPanel(
+            project = project,
+            selectedId = selectedLayer,
+            positionMs = positionMs,
+            busy = busy,
+            fileOf = { store.media(project.id, it) },
+            onSelect = { selectedLayer = it },
+            onAdd = { layerPicker.launch(arrayOf("video/*", "image/*")) },
+            onChange = { update(it) },
+        )
+        if (hasClip && selectedLayer == null) {
             val clip = project.clips[selected]
             var range by remember(clip) { mutableStateOf(clip.startMs.toFloat()..clip.endMs.toFloat()) }
-            Text("قص: ${time(range.start.toLong())} – ${time(range.endInclusive.toLong())}")
+            Text("قص: " + ltr("${time(range.start.toLong())} – ${time(range.endInclusive.toLong())}"))
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 RangeSlider(
                     value = range,
@@ -189,6 +241,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             TextButton(onClick = { val i = selected; selected = (i - 1).coerceAtLeast(0); update(project.move(i, -1)) }, enabled = !busy && selected > 0) { Text("تقديم") }
             TextButton(onClick = { val i = selected; selected = (i + 1).coerceAtMost(project.clips.lastIndex); update(project.move(i, 1)) }, enabled = !busy && selected < project.clips.lastIndex) { Text("تأخير") }
             TextButton(onClick = { update(project.remove(selected)) }, enabled = !busy && hasClip) { Text("حذف المقطع") }
+        }
         }
         if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
     }

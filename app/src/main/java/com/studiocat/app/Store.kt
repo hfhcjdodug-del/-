@@ -1,6 +1,10 @@
 package com.studiocat.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.AtomicFile
@@ -18,6 +22,7 @@ class Store(private val context: Context) {
 
     fun dir(id: String) = File(root, id).apply { mkdirs() }
     fun media(projectId: String, clip: Clip) = File(dir(projectId), clip.file)
+    fun media(projectId: String, layer: Layer) = File(dir(projectId), layer.file)
 
     fun list(): List<Project> = root.listFiles().orEmpty()
         .sortedByDescending { File(it, "project.json").lastModified() }
@@ -37,7 +42,22 @@ class Store(private val context: Context) {
                     .put("source", it.sourceMs).put("start", it.startMs).put("end", it.endMs),
             )
         }
-        val bytes = JSONObject().put("name", p.name).put("clips", clips).toString().toByteArray()
+        val layers = JSONArray()
+        p.layers.forEach {
+            layers.put(
+                JSONObject().put("id", it.id).put("file", it.file).put("kind", it.kind.name)
+                    .put("w", it.width).put("h", it.height).put("source", it.sourceMs)
+                    .put("start", it.startMs).put("duration", it.durationMs)
+                    .put("x", it.x.toDouble()).put("y", it.y.toDouble())
+                    .put("scale", it.scale.toDouble()).put("rotation", it.rotation.toDouble())
+                    .put("key", it.chroma.enabled).put("color", it.chroma.color)
+                    .put("similarity", it.chroma.similarity.toDouble())
+                    .put("smoothness", it.chroma.smoothness.toDouble())
+                    .put("spill", it.chroma.spill.toDouble()),
+            )
+        }
+        val bytes = JSONObject().put("name", p.name).put("ratio", p.ratio.name)
+            .put("clips", clips).put("layers", layers).toString().toByteArray()
         val atomic = AtomicFile(File(dir(p.id), "project.json"))
         val out = atomic.startWrite()
         try {
@@ -59,7 +79,18 @@ class Store(private val context: Context) {
                 c.getLong("source"), c.getLong("start"), c.getLong("end"),
             )
         }
-        Project(id, json.getString("name"), clips)
+        val l = json.optJSONArray("layers") ?: JSONArray()
+        val layers = (0 until l.length()).map { i ->
+            val o = l.getJSONObject(i)
+            fun f(key: String) = o.getDouble(key).toFloat()
+            Layer(
+                o.getString("id"), o.getString("file"), Kind.valueOf(o.getString("kind")),
+                o.getInt("w"), o.getInt("h"), o.getLong("source"), o.getLong("start"), o.getLong("duration"),
+                f("x"), f("y"), f("scale"), f("rotation"),
+                Chroma(o.getBoolean("key"), o.getInt("color"), f("similarity"), f("smoothness"), f("spill")),
+            )
+        }
+        Project(id, json.getString("name"), clips, layers, Ratio.valueOf(json.optString("ratio", Ratio.WIDE.name)))
     }.getOrNull()
 
     /** Copies a picked video or image into the project. Returns null if it cannot be read. */
@@ -85,6 +116,50 @@ class Store(private val context: Context) {
                 Clip(id, file.name, kind, ms, 0, ms)
             }
         }.onFailure { file.delete() }.getOrNull()
+    }
+}
+
+/** Imports a file and turns it into a layer starting at [atMs]. */
+fun Store.importLayer(projectId: String, uri: Uri, atMs: Long): Layer? {
+    val clip = import(projectId, uri) ?: return null
+    val file = media(projectId, clip)
+    return runCatching {
+        val (w, h) = mediaSize(file, clip.kind)
+        require(w > 0 && h > 0)
+        val duration = if (clip.kind == Kind.IMAGE) IMAGE_DEFAULT_MS else clip.sourceMs
+        Layer(clip.id, clip.file, clip.kind, w, h, clip.sourceMs, atMs, duration)
+    }.onFailure { file.delete() }.getOrNull()
+}
+
+/** Upright decoding (honours EXIF), capped so a large photo does not exhaust memory. */
+fun loadImage(file: File, maxSide: Int = 1280): Bitmap {
+    if (Build.VERSION.SDK_INT >= 28) {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val side = maxOf(info.size.width, info.size.height)
+            if (side > maxSide) {
+                decoder.setTargetSize(info.size.width * maxSide / side, info.size.height * maxSide / side)
+            }
+        }
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+    return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })!!
+}
+
+private fun mediaSize(file: File, kind: Kind): Pair<Int, Int> {
+    if (kind == Kind.IMAGE) return loadImage(file).let { it.width to it.height }
+    val r = MediaMetadataRetriever()
+    return try {
+        r.setDataSource(file.path)
+        fun meta(key: Int) = r.extractMetadata(key)?.toInt() ?: 0
+        val w = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+        val h = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        if (meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0) h to w else w to h
+    } finally {
+        r.release()
     }
 }
 
