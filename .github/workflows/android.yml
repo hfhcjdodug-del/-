@@ -33,7 +33,7 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          script: ./gradlew connectedDebugAndroidTest --stacktrace
+          script: ./gradlew connectedDebugAndroidTest --stacktrace || { find app/build/outputs/androidTest-results -name '*.xml' -exec grep -A25 '<failure' {} + ; adb logcat -d -s AndroidRuntime:E ExoPlayerImpl:E TransformerInternal:E | tail -60; exit 1; }
   release:
     needs: [build, device-test]
     runs-on: ubuntu-latest
