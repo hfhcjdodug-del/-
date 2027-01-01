@@ -47,7 +47,7 @@ fun composition(
     layerFileOf: (Layer) -> File = { error("no layer files") },
 ): Composition {
     val frame = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
-    val items = project.clips.map { clip ->
+    val items = project.playlist.map { clip ->
         val b = EditedMediaItem.Builder(mediaItem(fileOf(clip), clip))
         val volume = project.videoVolume
         val audio = if (volume < 0.999f) listOf(GainProcessor { volume }) else emptyList()

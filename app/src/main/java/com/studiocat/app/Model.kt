@@ -254,10 +254,58 @@ data class Project(
     fun layer(id: String?) = layers.firstOrNull { it.id == id }
     fun replace(layer: Layer) = copy(layers = layers.map { if (it.id == layer.id) layer else it })
 
-    val durationMs: Long get() = clips.sumOf { it.durationMs }
+    /** Where each clip begins, and after the last one the total length. Kept so that 1000 clips cost nothing. */
+    private val offsets: LongArray by lazy {
+        LongArray(clips.size + 1).also { for (i in clips.indices) it[i + 1] = it[i] + clips[i].durationMs }
+    }
+
+    val durationMs: Long get() = offsets[clips.size]
 
     /** Timeline position where clip [index] begins. */
-    fun offsetOf(index: Int): Long = clips.take(index).sumOf { it.durationMs }
+    fun offsetOf(index: Int): Long = offsets[index.coerceIn(0, clips.size)]
+
+    /** The clip showing at [ms] (the last one past the end), or -1 without clips. */
+    fun indexAt(ms: Long): Int {
+        var low = 0
+        var high = clips.lastIndex
+        while (low < high) {
+            val middle = (low + high + 1) / 2
+            if (offsets[middle] <= ms) low = middle else high = middle - 1
+        }
+        return if (clips.isEmpty()) -1 else low
+    }
+
+    /**
+     * What the player and the exporter read: neighbouring pieces that continue each other in the file are
+     * joined again, so cutting a video into many pieces does not open it many times. Times are unchanged.
+     */
+    val playlist: List<Clip> by lazy {
+        val out = ArrayList<Clip>()
+        for (c in clips) {
+            val last = out.lastOrNull()
+            if (last != null && c.kind == Kind.VIDEO && last.file == c.file && last.endMs == c.startMs) {
+                out[out.lastIndex] = last.copy(endMs = c.endMs)
+            } else {
+                out.add(c)
+            }
+        }
+        out
+    }
+
+    /** The playlist item holding timeline position [ms] and the position inside it. */
+    fun playerPosition(ms: Long): Pair<Int, Long> {
+        var offset = 0L
+        var i = 0
+        while (i < playlist.lastIndex && ms >= offset + playlist[i].durationMs) offset += playlist[i++].durationMs
+        return i to (ms - offset).coerceAtLeast(0)
+    }
+
+    /** The timeline position of [position] inside playlist item [index]. */
+    fun timelinePosition(index: Int, position: Long): Long {
+        var offset = 0L
+        for (i in 0 until index.coerceIn(0, playlist.size)) offset += playlist[i].durationMs
+        return offset + position
+    }
 
     /** Splits clip [index] at [atMs] (relative to the clip). Returns this if a half would be too short. */
     fun split(index: Int, atMs: Long, newId: String): Project {
@@ -272,12 +320,8 @@ data class Project(
 
     /** The clip showing at timeline position [ms], with the time into it. */
     fun clipAt(ms: Long): Pair<Clip, Long>? {
-        var offset = 0L
-        for (c in clips) {
-            if (ms < offset + c.durationMs) return c to (ms - offset).coerceAtLeast(0)
-            offset += c.durationMs
-        }
-        return clips.lastOrNull()?.let { it to it.durationMs }
+        val i = indexAt(ms)
+        return if (i < 0) null else clips[i] to (ms - offsets[i]).coerceIn(0, clips[i].durationMs)
     }
 
     /** Cuts a layer in two at timeline position [atMs]. Returns this if a half would be too short. */

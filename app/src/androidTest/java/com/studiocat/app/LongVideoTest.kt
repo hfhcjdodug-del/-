@@ -69,6 +69,59 @@ class LongVideoTest {
         }
     }
 
+    /**
+     * The user's case and far beyond it: a long video cut into 1000 pieces, some of them removed, then opened,
+     * scrolled, zoomed out, played and cut again.
+     */
+    @Test fun editorSurvivesAThousandPieces() {
+        val store = Store(context)
+        val created = store.create("pieces-test")
+        try {
+            val file = File(store.dir(created.id), "long.mp4")
+            fetch(file)
+            assumeTrue("no long video on this device", file.length() > 1_000_000)
+            val ms = videoDurationMs(file)
+            val piece = ms / 1_200
+            val clips = (0 until 1_200).filter { it % 6 != 5 }.map { i ->
+                Clip("c$i", file.name, Kind.VIDEO, ms, i * piece, (i + 1) * piece)
+            }
+            store.save(created.copy(clips = clips))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("pieces-test").performClick()
+            compose.mainClock.autoAdvance = false
+            run(8)
+            repeat(6) {
+                compose.onNodeWithTag("timeline").performTouchInput { swipeLeft() }
+                run(2)
+            }
+            // Fingers together: zoomed out, many more pieces are on screen at once.
+            repeat(2) {
+                compose.onNodeWithTag("timeline").performTouchInput {
+                    down(0, center + androidx.compose.ui.geometry.Offset(-width * 0.4f, 0f))
+                    down(1, center + androidx.compose.ui.geometry.Offset(width * 0.4f, 0f))
+                    repeat(8) {
+                        moveBy(0, androidx.compose.ui.geometry.Offset(width * 0.04f, 0f))
+                        moveBy(1, androidx.compose.ui.geometry.Offset(-width * 0.04f, 0f))
+                    }
+                    up(0)
+                    up(1)
+                }
+                run(3)
+            }
+            compose.onNodeWithContentDescription("تشغيل").performClick()
+            run(30)
+            compose.onNodeWithContentDescription("إيقاف").performClick()
+            run(2)
+            compose.onNodeWithText("تقسيم").performClick()
+            run(3)
+            compose.onNodeWithTag("preview").assertIsDisplayed()
+            assertTrue("cut again", store.load(created.id)!!.clips.size >= clips.size)
+            android.util.Log.i("TestRunner", "pieces test: ${store.load(created.id)!!.clips.size} clips, still running")
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
     @Test fun shrinkingMakesASmallerCopy() {
         val dir = File(context.cacheDir, "shrink").apply { mkdirs() }
         val source = File(dir, "source.mp4")

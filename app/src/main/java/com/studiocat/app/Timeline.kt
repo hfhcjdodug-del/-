@@ -1,9 +1,5 @@
 package com.studiocat.app
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.os.Build
-import android.media.MediaMetadataRetriever
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +8,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
@@ -29,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -39,9 +33,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -76,6 +68,8 @@ fun Timeline(
 ) {
     val clipHeight = if (compact) 38.dp else 56.dp
     val scroll = rememberScrollState()
+    val thumbnails = remember { Thumbnails() }
+    DisposableEffect(thumbnails) { onDispose { thumbnails.close() } }
     val dragged by scroll.interactionSource.collectIsDraggedAsState()
     var byUser by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
@@ -135,23 +129,39 @@ fun Timeline(
             Row(Modifier.horizontalScroll(scroll)) {
                 Spacer(Modifier.width(half))
                 Column(Modifier.width(length(project.durationMs))) {
-                    Row(Modifier.height(clipHeight)) {
-                        project.clips.forEachIndexed { i, clip ->
+                    // Only the clips near the screen exist, so a thousand cuts cost no more than a few.
+                    val onScreen by remember(project, pxPerMs, halfPx) {
+                        derivedStateOf {
+                            val from = ((scroll.value - halfPx * 2) / pxPerMs).toLong()
+                            val to = ((scroll.value + halfPx * 2) / pxPerMs).toLong()
+                            project.indexAt(from).coerceAtLeast(0)..project.indexAt(to)
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(clipHeight)) {
+                        for (i in onScreen) {
+                            val clip = project.clips.getOrNull(i) ?: continue
+                            // Placed from its time, so rounding does not add up over many clips.
                             val startPx = project.offsetOf(i) * pxPerMs
-                            ClipBlock(
-                                fileOf(clip), clip, i, i == selectedClip && selectedLayer == null, pxPerMs,
-                                // The part of this clip that is on screen, in its own pixels.
-                                visible = { (scroll.value - halfPx - startPx)..(scroll.value + halfPx - startPx) },
-                                tileHeight = clipHeight,
-                                Modifier.width(length(clip.durationMs)).fillMaxHeight().testTag("clip-$i")
-                                    // Where the finger is matters, so this is not a plain click.
-                                    .pointerInput(pxPerMs) {
-                                        detectTapGestures {
-                                            val clipNow = current.clips.getOrNull(i) ?: return@detectTapGestures
-                                            tap(i, (it.x / pxPerMs).toLong().coerceIn(0, clipNow.durationMs - 1))
-                                        }
-                                    },
-                            )
+                            val x = startPx.roundToInt()
+                            val width = (project.offsetOf(i + 1) * pxPerMs).roundToInt() - x
+                            key(clip.id) {
+                                ClipBlock(
+                                    thumbnails, fileOf(clip), clip, i, i == selectedClip && selectedLayer == null, pxPerMs,
+                                    // The part of this clip that is on screen, in its own pixels.
+                                    visible = { (scroll.value - halfPx - startPx)..(scroll.value + halfPx - startPx) },
+                                    tileHeight = clipHeight,
+                                    Modifier.offset { IntOffset(x, 0) }
+                                        .width(with(LocalDensity.current) { width.toDp() }).fillMaxHeight()
+                                        .testTag("clip-$i")
+                                        // Where the finger is matters, so this is not a plain click.
+                                        .pointerInput(pxPerMs, i) {
+                                            detectTapGestures {
+                                                val clipNow = current.clips.getOrNull(i) ?: return@detectTapGestures
+                                                tap(i, (it.x / pxPerMs).toLong().coerceIn(0, clipNow.durationMs - 1))
+                                            }
+                                        },
+                                )
+                            }
                         }
                     }
                     Column(Modifier.heightIn(max = if (compact) 30.dp else 60.dp).verticalScroll(rememberScrollState())) {
@@ -246,6 +256,7 @@ fun Timeline(
 /** A clip with a clear border, its length, and the frames found along it. */
 @Composable
 private fun ClipBlock(
+    thumbnails: Thumbnails,
     file: File,
     clip: Clip,
     index: Int,
@@ -255,16 +266,15 @@ private fun ClipBlock(
     tileHeight: Dp,
     modifier: Modifier,
 ) {
-    val frames = remember(file) { mutableStateMapOf<Long, ImageBitmap>() }
     val height = with(LocalDensity.current) { tileHeight.toPx() }
-    val aspect = frames.values.firstOrNull()?.let { it.width.toFloat() / it.height } ?: 1f
+    var aspect by remember(file) { mutableFloatStateOf(1f) }
     val tile = (height * aspect).coerceAtLeast(height / 2)
     val tileMs = tile / pxPerMs
     val view by rememberUpdatedState(visible)
 
     /** Source time shown by tile [n]; images look the same everywhere. */
     fun timeOf(n: Int): Long =
-        if (clip.kind == Kind.IMAGE) 0 else (clip.startMs + (n * tileMs).toLong()) / 100 * 100
+        if (clip.kind == Kind.IMAGE) 0 else (clip.startMs + (n * tileMs).toLong()) / 500 * 500
 
     val wanted by remember(clip, tile, pxPerMs) {
         derivedStateOf {
@@ -276,40 +286,32 @@ private fun ClipBlock(
         }
     }
     LaunchedEffect(file, wanted) {
-        val missing = wanted.filter { it !in frames }
-        if (missing.isEmpty()) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            runCatching {
-                FrameReader(file, clip.kind, clip.sourceMs > 60_000).use { reader ->
-                    for (at in missing) {
-                        ensureActive()
-                        val bitmap = reader.frame(at) ?: continue
-                        frames[at] = bitmap.asImageBitmap()
-                    }
-                }
-            }
-        }
-        // Keep memory bounded on long or deeply zoomed clips.
-        if (frames.size > 160) frames.keys.filter { it !in wanted }.forEach { frames.remove(it) }
+        // A moment's wait, so that nothing is decoded for clips that only fly past.
+        delay(120)
+        thumbnails.load(file, clip.kind, wanted, clip.sourceMs > 60_000)
+        wanted.firstNotNullOfOrNull { thumbnails.get(file, it) }?.let { aspect = it.width.toFloat() / it.height }
     }
 
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier.padding(horizontal = 1.5.dp).clip(shape).background(Tile)
             .drawBehind {
-                if (frames.isEmpty()) return@drawBehind
+                thumbnails.version // Draw again when pictures arrive.
                 val range = view()
-                val times = frames.keys.toList()
                 var n = (range.start / tile).toInt().coerceAtLeast(0)
+                val loaded = wanted.mapNotNull { t -> thumbnails.get(file, t)?.let { t to it } }
                 clipRect {
                     while (n * tile < size.width && n * tile <= range.endInclusive) {
                         val at = timeOf(n)
                         // Until its own frame is decoded, a tile shows the nearest one.
-                        val image = frames[at] ?: frames[times.minBy { kotlin.math.abs(it - at) }]!!
-                        drawImage(
-                            image, dstOffset = IntOffset((n * tile).roundToInt(), 0),
-                            dstSize = IntSize(tile.roundToInt() + 1, size.height.roundToInt()),
-                        )
+                        val image = thumbnails.get(file, at)
+                            ?: loaded.minByOrNull { kotlin.math.abs(it.first - at) }?.second
+                        if (image != null) {
+                            drawImage(
+                                image, dstOffset = IntOffset((n * tile).roundToInt(), 0),
+                                dstSize = IntSize(tile.roundToInt() + 1, size.height.roundToInt()),
+                            )
+                        }
                         n++
                     }
                 }
@@ -322,35 +324,5 @@ private fun ClipBlock(
                 .background(Color(0xAA000000)).padding(horizontal = 5.dp),
             style = MaterialTheme.typography.labelSmall, maxLines = 1,
         )
-    }
-}
-
-/** Small frames of one file, decoded one after another with a single decoder. */
-private class FrameReader(private val file: File, private val kind: Kind, private val long: Boolean) : AutoCloseable {
-    private val retriever =
-        if (kind == Kind.VIDEO) MediaMetadataRetriever().apply { setDataSource(file.path) } else null
-
-    fun frame(atMs: Long): Bitmap? {
-        val r = retriever ?: return image()
-        // On long files the nearest key frame is enough and many times faster than the exact one.
-        val option = if (long) MediaMetadataRetriever.OPTION_CLOSEST_SYNC else MediaMetadataRetriever.OPTION_CLOSEST
-        // Ask for a small frame, so a full size one is never held in memory.
-        if (Build.VERSION.SDK_INT >= 27) return r.getScaledFrameAtTime(atMs * 1000, option, 224, 112)
-        return r.getFrameAtTime(atMs * 1000, option)?.let { full ->
-            Bitmap.createScaledBitmap(full, maxOf(1, full.width * 112 / full.height), 112, true)
-                .also { if (it !== full) full.recycle() }
-        }
-    }
-
-    private fun image(): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        var sample = 1
-        while (bounds.outHeight / (sample * 2) >= 112) sample *= 2
-        return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
-
-    override fun close() {
-        retriever?.release()
     }
 }

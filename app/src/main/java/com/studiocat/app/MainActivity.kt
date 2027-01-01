@@ -61,7 +61,7 @@ private fun App() {
             dismissButton = { TextButton(onClick = { crash = null }) { Text("إغلاق") } },
         )
     }
-    val open = openId?.let { store.load(it) }
+    val open = remember(openId) { openId?.let { store.load(it) } }
 
     if (open != null) {
         val close = { openId = null; projects = store.list() }

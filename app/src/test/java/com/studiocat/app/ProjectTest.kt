@@ -128,4 +128,20 @@ class ProjectTest {
         assertEquals(0.5f, z.zoomed(1f, 0f, 0f, 9f, 0f).panX, 0.001f)
         assertEquals(clip, z.zoomed(0.1f, 0.5f, 0f, 0f, 0f))
     }
+
+    @Test fun manyCutsPlayAsOneAndKeepTheirTimes() {
+        var p = Project("p", "t", listOf(Clip("a", "f", Kind.VIDEO, 1_000_000, 0, 1_000_000)))
+        for (i in 1..999) p = p.split(p.clips.lastIndex, 1_000, "c$i")
+        assertEquals(1000, p.clips.size)
+        assertEquals(1, p.playlist.size)
+        assertEquals(1_000_000L, p.durationMs)
+        assertEquals(500, p.indexAt(500_000))
+        assertEquals(499, p.indexAt(499_999))
+        assertEquals(0 to 700_123L, p.playerPosition(700_123))
+        // Removing a piece leaves a gap, so the file is read in two parts.
+        val q = p.remove(10)
+        assertEquals(2, q.playlist.size)
+        assertEquals(1 to 5L, q.playerPosition(10_005))
+        assertEquals(10_005L, q.timelinePosition(1, 5))
+    }
 }

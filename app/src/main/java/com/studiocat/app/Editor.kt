@@ -129,23 +129,22 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val latest by rememberUpdatedState(project)
     DisposableEffect(Unit) { onDispose { store.save(latest) } }
 
-    // Rebuild the preview playlist when what plays changes (not for effects or zoom), staying at the same moment.
-    val playlist = project.clips.map { listOf(it.file, it.startMs, it.endMs) }
+    // Rebuild the preview playlist when what plays changes (not for effects, zoom or cuts),
+    // staying at the same moment.
+    val playlist = project.playlist.map { listOf(it.file, it.startMs, it.endMs) }
     LaunchedEffect(playlist) {
-        val items = project.clips.map { mediaItem(store.media(project.id, it), it) }
-        val spot = project.clipAt(positionMs.coerceIn(0, maxOf(0, project.durationMs - 1)))
-        if (spot == null) player.setMediaItems(items) else {
-            val index = project.clips.indexOfFirst { it.id == spot.first.id }
-            player.setMediaItems(items, index, spot.second)
+        val items = project.playlist.map { mediaItem(store.media(project.id, it), it) }
+        if (items.isEmpty()) player.clearMediaItems() else {
+            val (index, position) = project.playerPosition(positionMs.coerceIn(0, maxOf(0, project.durationMs - 1)))
+            player.setMediaItems(items, index, position)
         }
         player.prepare()
     }
     LaunchedEffect(player) {
         while (true) {
             if (player.mediaItemCount > 0) {
-                val i = player.currentMediaItemIndex
-                positionMs = project.offsetOf(i) + player.currentPosition
-                if (player.isPlaying) selected = i
+                positionMs = project.timelinePosition(player.currentMediaItemIndex, player.currentPosition)
+                if (player.isPlaying) selected = project.indexAt(positionMs)
                 playing = player.isPlaying
             }
             delay(33)
@@ -249,19 +248,14 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
 
     /** The exact position, read from the player rather than the last poll. */
     fun now(): Long =
-        if (player.mediaItemCount == 0) 0 else project.offsetOf(player.currentMediaItemIndex) + player.currentPosition
+        if (player.mediaItemCount == 0) 0 else project.timelinePosition(player.currentMediaItemIndex, player.currentPosition)
 
     fun seekTimeline(ms: Long) {
         if (project.clips.isEmpty()) return
-        var offset = 0L
-        var i = 0
-        while (i < project.clips.lastIndex && ms >= offset + project.clips[i].durationMs) {
-            offset += project.clips[i].durationMs
-            i++
-        }
-        selected = i
+        selected = project.indexAt(ms)
         positionMs = ms.coerceIn(0, project.durationMs)
-        player.seekTo(i, (ms - offset).coerceIn(0, project.clips[i].durationMs))
+        val (index, position) = project.playerPosition(positionMs)
+        player.seekTo(index, position)
     }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -530,11 +524,12 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 player.pause()
                 val newId = UUID.randomUUID().toString()
                 val layerId = selectedLayer
-                val i = player.currentMediaItemIndex
+                val at = now()
+                val i = project.indexAt(at)
                 val next = when {
                     layerId != null -> project.splitLayer(layerId, now(), newId)
                     song != null -> project.splitAudio(song, now(), newId)
-                    else -> project.split(i, player.currentPosition, newId)
+                    else -> project.split(i, at - project.offsetOf(i), newId)
                 }
                 if (next == project) message = "ضع المؤشر داخل ما تريد تقسيمه" else {
                     if (layerId == null && song == null) selected = i
