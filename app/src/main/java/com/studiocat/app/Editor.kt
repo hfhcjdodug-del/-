@@ -105,11 +105,16 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val latest by rememberUpdatedState(project)
     DisposableEffect(Unit) { onDispose { store.save(latest) } }
 
-    // Rebuild the preview playlist whenever the clips change.
-    LaunchedEffect(project.clips) {
-        player.setMediaItems(project.clips.map { mediaItem(store.media(project.id, it), it) })
+    // Rebuild the preview playlist when what plays changes (not for effects or zoom), staying at the same moment.
+    val playlist = project.clips.map { listOf(it.file, it.startMs, it.endMs) }
+    LaunchedEffect(playlist) {
+        val items = project.clips.map { mediaItem(store.media(project.id, it), it) }
+        val spot = project.clipAt(positionMs.coerceIn(0, maxOf(0, project.durationMs - 1)))
+        if (spot == null) player.setMediaItems(items) else {
+            val index = project.clips.indexOfFirst { it.id == spot.first.id }
+            player.setMediaItems(items, index, spot.second)
+        }
         player.prepare()
-        if (selected in project.clips.indices) player.seekTo(selected, 0)
     }
     LaunchedEffect(player) {
         while (true) {
@@ -385,9 +390,14 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             onScrub = { player.pause(); seekTimeline(it) },
             // Lets the player draw frames while seeks keep arriving.
             onScrubbing = { player.setScrubbingModeEnabled(it) },
-            onClip = { i ->
+            onClip = { i, at ->
                 selectLayer(null)
-                seekTimeline(project.offsetOf(i))
+                // Choosing the clip under the playhead leaves it where it is.
+                val from = project.offsetOf(i)
+                if (positionMs >= from && positionMs < from + project.clips[i].durationMs) selected = i else {
+                    player.pause()
+                    seekTimeline(from + at)
+                }
             },
             onLayer = { selectLayer(if (it == selectedLayer) null else it) },
             selectedAudio = selectedAudio,

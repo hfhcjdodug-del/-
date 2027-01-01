@@ -445,6 +445,55 @@ class LayersTest {
         }
     }
 
+    /** Splitting and tapping the strip must not send the playhead back to the start. */
+    @Test fun splittingAndTappingKeepThePlace() {
+        val store = Store(context)
+        val created = store.create("place-test")
+        try {
+            val dir = store.dir(created.id)
+            image(File(dir, "red.png"), Color.RED)
+            val still = Clip("r", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 6_000)
+            export(Project("p", "t", listOf(still)), dir, "video.mp4")
+            store.save(created.copy(clips = listOf(Clip("v", "video.mp4", Kind.VIDEO, 6_000, 0, 6_000))))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("place-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithTag("timeline").performTouchInput {
+                down(center)
+                // Slowly, so that the strip does not fling on after the finger lifts.
+                repeat(12) { moveBy(Offset(-14f, 0f), delayMillis = 60) }
+                repeat(5) { moveBy(Offset(0f, 0f), delayMillis = 60) }
+                up()
+            }
+            settle()
+            settle()
+            compose.onNodeWithText("تقسيم").performClick()
+            settle()
+            settle()
+            val first = store.load(created.id)!!.clips
+            assertTrue("clips $first", first.size == 2 && first[0].durationMs in 500..5_500)
+            // A second split at the same place is refused only if the playhead stayed on the cut.
+            compose.onNodeWithText("تقسيم").performClick()
+            settle()
+            compose.onNodeWithText("ضع المؤشر داخل ما تريد تقسيمه").assertExists()
+            compose.onNodeWithText("حسناً").performClick()
+            settle()
+            compose.onNodeWithTag("clip-1").performTouchInput { click(Offset(2f, height / 2f)) }
+            settle()
+            settle()
+            val cut = first[0].durationMs
+            compose.onNodeWithText(ltr("${time(cut)} / ${time(6_000)}")).assertExists()
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    @Test fun aboutShowsTheDeveloper() {
+        compose.onNodeWithTag("about").performClick()
+        compose.onNodeWithText("مصطفى إيهاب علي", substring = true).assertExists()
+    }
+
     @Test fun pinchingStretchesTheTimeline() {
         val store = Store(context)
         val created = store.create("pinch-test")

@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -61,7 +62,8 @@ fun Timeline(
     selectedClip: Int,
     selectedLayer: String?,
     onScrub: (Long) -> Unit,
-    onClip: (Int) -> Unit,
+    /** The clip touched, and how far into it. */
+    onClip: (Int, Long) -> Unit,
     onLayer: (String) -> Unit,
     onMoveLayer: (String, Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
@@ -82,6 +84,7 @@ fun Timeline(
     val scrubbing by rememberUpdatedState(onScrubbing)
     val scrub by rememberUpdatedState(onScrub)
     val move by rememberUpdatedState(onMoveLayer)
+    val tap by rememberUpdatedState(onClip)
     val moveAudio by rememberUpdatedState(onMoveAudio)
     val current by rememberUpdatedState(project)
 
@@ -136,7 +139,13 @@ fun Timeline(
                                 // The part of this clip that is on screen, in its own pixels.
                                 visible = { (scroll.value - halfPx - startPx)..(scroll.value + halfPx - startPx) },
                                 Modifier.width(length(clip.durationMs)).fillMaxHeight().testTag("clip-$i")
-                                    .clickable { onClip(i) },
+                                    // Where the finger is matters, so this is not a plain click.
+                                    .pointerInput(pxPerMs) {
+                                        detectTapGestures {
+                                            val clipNow = current.clips.getOrNull(i) ?: return@detectTapGestures
+                                            tap(i, (it.x / pxPerMs).toLong().coerceIn(0, clipNow.durationMs - 1))
+                                        }
+                                    },
                             )
                         }
                     }

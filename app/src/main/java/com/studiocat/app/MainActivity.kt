@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -69,7 +70,17 @@ private fun App() {
         return
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("ستوديو كات", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        var about by remember { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "ستوديو كات", Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+            )
+            FilledTonalIconButton(onClick = { about = true }, Modifier.testTag("about")) {
+                Text("!", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (about) AboutDialog { about = false }
         Spacer(Modifier.height(16.dp))
         Row(
             Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(20.dp)).background(AccentGradient)
