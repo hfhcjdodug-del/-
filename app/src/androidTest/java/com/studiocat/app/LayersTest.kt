@@ -343,34 +343,36 @@ class LayersTest {
     }
 
     /** The preview must colour both picture and video clips as the export does. */
-    @Test fun choosingAFilterColoursThePreview() {
+    @Test fun choosingAFilterColoursAPicturePreview() = filterColoursPreview(video = false)
+
+    @Test fun choosingAFilterColoursAVideoPreview() = filterColoursPreview(video = true)
+
+    // One editor per test: recreating the activity under an open editor never goes idle.
+    private fun filterColoursPreview(video: Boolean) {
         val store = Store(context)
         val created = store.create("fx-test")
         try {
             val dir = store.dir(created.id)
             image(File(dir, "red.png"), Color.RED)
             val still = Clip("r", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
-            export(Project("p", "t", listOf(still)), dir, "video.mp4")
-            for (clip in listOf(still, Clip("v", "video.mp4", Kind.VIDEO, 2_000, 0, 2_000))) {
-                store.save(created.copy(clips = listOf(clip)))
-                compose.mainClock.autoAdvance = true
-                compose.activityRule.scenario.recreate()
-                compose.onNodeWithText("fx-test").performClick()
-                compose.mainClock.autoAdvance = false
-                settle()
-                compose.onNodeWithText("مؤثرات").performScrollTo().performClick()
-                settle()
-                compose.onNodeWithText("أبيض وأسود").performClick()
-                settle()
-                settle()
-                assertEquals(ClipFilter.MONO, store.load(created.id)!!.clips[0].filter)
-                val at = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow.center
-                val seen = instrumentation.uiAutomation.takeScreenshot().getPixel(at.x.toInt(), at.y.toInt())
-                assertTrue(
-                    "${clip.kind} preview: ${name(seen)}",
-                    Color.red(seen) in 50..110 && abs(Color.red(seen) - Color.green(seen)) < 25,
-                )
+            val clip = if (!video) still else {
+                export(Project("p", "t", listOf(still)), dir, "video.mp4")
+                Clip("v", "video.mp4", Kind.VIDEO, 2_000, 0, 2_000)
             }
+            store.save(created.copy(clips = listOf(clip)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("fx-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithText("مؤثرات").performScrollTo().performClick()
+            settle()
+            compose.onNodeWithText("أبيض وأسود").performClick()
+            settle()
+            settle()
+            assertEquals(ClipFilter.MONO, store.load(created.id)!!.clips[0].filter)
+            val at = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow.center
+            val seen = instrumentation.uiAutomation.takeScreenshot().getPixel(at.x.toInt(), at.y.toInt())
+            assertTrue("preview: ${name(seen)}", Color.red(seen) in 50..110 && abs(Color.red(seen) - Color.green(seen)) < 25)
         } finally {
             store.delete(created.id)
         }
