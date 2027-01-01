@@ -25,6 +25,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         var surface: Surface? = null
         var player: ExoPlayer? = null
         var hasFrame = false
+        var svga: SvgaTexture? = null
         val matrix = FloatArray(16)
     }
 
@@ -67,10 +68,8 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
     private fun sync() {
         if (!ready) return
         val ids = layers.map { it.id }.toSet()
-        players.keys.filter { it !in ids }.forEach { id ->
-            players.remove(id)?.release()
-            gl.post { drop(id) }
-        }
+        players.keys.filter { it !in ids }.forEach { id -> players.remove(id)?.release() }
+        gl.post { sources.keys.filter { it !in ids }.forEach { drop(it) } }
         layers.filter { it.kind == Kind.VIDEO }.forEach { layer ->
             val player = players[layer.id] ?: run { create(layer); return@forEach }
             val active = layer.visibleAt(positionMs)
@@ -85,6 +84,8 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         }
         val now = layers.filter { it.visibleAt(positionMs) }
         val files = now.filter { it.kind == Kind.IMAGE }.associate { it.id to fileOf(it) }
+        val animations = now.filter { it.kind == Kind.SVGA }.associateWith { fileOf(it) }
+        val at = positionMs
         gl.post {
             visible = now
             files.forEach { (id, file) ->
@@ -97,6 +98,18 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
                     }
                     bitmap.recycle()
                 }
+            }
+            animations.forEach { (layer, file) ->
+                val source = sources[layer.id] ?: runCatching {
+                    Source().apply {
+                        val animation = SvgaTexture(SvgaMovie.load(file))
+                        svga = animation
+                        texture = animation.texture
+                        FLIP.copyInto(matrix)
+                        hasFrame = true
+                    }
+                }.getOrNull()?.also { sources[layer.id] = it } ?: return@forEach
+                source.svga?.show(at - layer.startMs)
             }
             draw()
         }
@@ -138,7 +151,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         sources.remove(id)?.let {
             it.surface?.release()
             it.input?.release()
-            GLES20.glDeleteTextures(1, intArrayOf(it.texture), 0)
+            it.svga?.release() ?: GLES20.glDeleteTextures(1, intArrayOf(it.texture), 0)
         }
     }
 

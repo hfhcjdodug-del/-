@@ -29,6 +29,7 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
             private var size = Size(1, 1)
             private val images = HashMap<String, Int>()
             private val videos = HashMap<String, VideoFrames>()
+            private val animations = HashMap<String, SvgaTexture>()
 
             override fun configure(inputWidth: Int, inputHeight: Int) =
                 Size(inputWidth, inputHeight).also { size = it }
@@ -39,7 +40,11 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
                     val ms = presentationTimeUs / 1000
                     // Decode first: it must not disturb the draw calls below.
                     val frames = layers.filter { it.visibleAt(ms) }.map { layer ->
-                        if (layer.kind == Kind.IMAGE) {
+                        if (layer.kind == Kind.SVGA) {
+                            val svga = animations.getOrPut(layer.id) { SvgaTexture(SvgaMovie.load(fileOf(layer))) }
+                            svga.show(ms - layer.startMs)
+                            Triple(layer, svga.texture, FLIP)
+                        } else if (layer.kind == Kind.IMAGE) {
                             val tex = images.getOrPut(layer.id) {
                                 val bitmap = loadImage(fileOf(layer))
                                 bitmapTexture(bitmap).also { bitmap.recycle() }
@@ -60,6 +65,7 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
 
             override fun release() {
                 videos.values.forEach { it.release() }
+                animations.values.forEach { it.release() }
                 if (images.isNotEmpty()) GLES20.glDeleteTextures(images.size, images.values.toIntArray(), 0)
                 painter?.release()
                 super.release()

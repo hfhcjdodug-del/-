@@ -3,12 +3,12 @@
 package com.studiocat.app
 
 import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,7 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -40,6 +42,9 @@ fun Preview(
     playing: Boolean,
     selectedId: String?,
     onTransform: (Layer) -> Unit,
+    picking: Boolean,
+    onPicked: () -> Unit,
+    fileOfPicked: (Layer) -> File,
     modifier: Modifier,
 ) {
     val current by rememberUpdatedState(project)
@@ -57,24 +62,96 @@ fun Preview(
                     update = { it.show(project.layers, fileOf, positionMs, playing) },
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
-                    Modifier.fillMaxSize().pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, rotation ->
-                            val l = current.layer(selected) ?: return@detectTransformGestures
-                            change(
-                                l.copy(
-                                    x = (l.x + pan.x / size.width).coerceIn(-0.5f, 1.5f),
-                                    y = (l.y + pan.y / size.height).coerceIn(-0.5f, 1.5f),
-                                    scale = (l.scale * zoom).coerceIn(0.05f, 8f),
-                                    rotation = l.rotation + rotation,
-                                ),
-                            )
-                        }
-                    },
-                )
+                val target = project.layer(selectedId)
+                if (picking && target != null) {
+                    Eyedropper(target, fileOfPicked(target), positionMs, { change(it) }, onPicked)
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, rotation ->
+                                val l = current.layer(selected) ?: return@detectTransformGestures
+                                change(
+                                    l.copy(
+                                        x = (l.x + pan.x / size.width).coerceIn(-0.5f, 1.5f),
+                                        y = (l.y + pan.y / size.height).coerceIn(-0.5f, 1.5f),
+                                        scale = (l.scale * zoom).coerceIn(0.05f, 8f),
+                                        rotation = l.rotation + rotation,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }
+}
+
+/**
+ * Touch or drag on the layer in the preview: the colour under the finger is keyed out at once.
+ * Colours come from the layer's own picture, so already removed areas can be picked again.
+ */
+@Composable
+private fun Eyedropper(layer: Layer, file: File, positionMs: Long, onChange: (Layer) -> Unit, onDone: () -> Unit) {
+    val atMs = (positionMs - layer.startMs).coerceIn(0, layer.sourceMs)
+    val frame by produceState<Bitmap?>(null, layer.id, atMs) {
+        value = withContext(Dispatchers.IO) { runCatching { layerFrame(file, layer.kind, atMs) }.getOrNull() }
+    }
+    val current by rememberUpdatedState(layer)
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    var finger by remember { mutableStateOf<Offset?>(null) }
+    val bitmap = frame
+    Canvas(
+        Modifier.fillMaxSize().testTag("eyedropper").pointerInput(bitmap) {
+            if (bitmap == null) return@pointerInput
+            awaitEachGesture {
+                var change1 = awaitFirstDown()
+                var picked = false
+                while (true) {
+                    finger = change1.position
+                    val uv = current.uvAt(size.width, size.height, change1.position.x, change1.position.y)
+                    val color = uv?.let { sample(bitmap, it.first, it.second) }
+                    if (color != null) {
+                        picked = true
+                        change(current.copy(chroma = current.chroma.copy(enabled = true, color = color)))
+                    }
+                    change1.consume()
+                    if (!change1.pressed) break
+                    change1 = awaitPointerEvent().changes.firstOrNull { it.id == change1.id } ?: break
+                }
+                finger = null
+                if (picked) done()
+            }
+        },
+    ) {
+        finger?.let {
+            val at = Offset(it.x, it.y - 56.dp.toPx())
+            drawCircle(Color(current.chroma.color), 24.dp.toPx(), at)
+            drawCircle(Color.White, 24.dp.toPx(), at, style = Stroke(3.dp.toPx()))
+        }
+    }
+}
+
+/** Average of a few opaque pixels around the point, to ignore video noise. */
+private fun sample(bitmap: Bitmap, u: Float, v: Float): Int? {
+    val cx = (u * (bitmap.width - 1)).toInt()
+    val cy = (v * (bitmap.height - 1)).toInt()
+    var r = 0
+    var g = 0
+    var b = 0
+    var n = 0
+    for (y in maxOf(0, cy - 2)..minOf(bitmap.height - 1, cy + 2)) {
+        for (x in maxOf(0, cx - 2)..minOf(bitmap.width - 1, cx + 2)) {
+            val p = bitmap.getPixel(x, y)
+            if (android.graphics.Color.alpha(p) < 128) continue
+            r += android.graphics.Color.red(p)
+            g += android.graphics.Color.green(p)
+            b += android.graphics.Color.blue(p)
+            n++
+        }
+    }
+    return if (n == 0) null else android.graphics.Color.rgb(r / n, g / n, b / n)
 }
 
 private val KEY_COLORS = listOf(0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF, 0xFF000000).map { it.toInt() }
@@ -88,11 +165,14 @@ fun LayerPanel(
     fileOf: (Layer) -> File,
     onSelect: (String?) -> Unit,
     onAdd: () -> Unit,
+    onAddSvga: () -> Unit,
+    picking: Boolean,
+    onPicking: (Boolean) -> Unit,
     onChange: (Project) -> Unit,
 ) {
-    var picking by remember { mutableStateOf(false) }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onAdd, enabled = !busy && project.clips.isNotEmpty()) { Text("+ تركيب") }
+        TextButton(onClick = onAddSvga, enabled = !busy && project.clips.isNotEmpty()) { Text("+ SVGA") }
         project.layers.forEachIndexed { i, l ->
             FilterChip(
                 selected = l.id == selectedId,
@@ -130,9 +210,16 @@ fun LayerPanel(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("الكروما")
         Spacer(Modifier.width(8.dp))
-        Switch(checked = chroma.enabled, onCheckedChange = { set(layer.copy(chroma = chroma.copy(enabled = it))) }, enabled = !busy)
+        Switch(checked = chroma.enabled, onCheckedChange = {
+            set(layer.copy(chroma = chroma.copy(enabled = it)))
+            // Switching the key on goes straight to choosing the colour with a finger.
+            onPicking(it)
+        }, enabled = !busy)
     }
     if (!chroma.enabled) return
+    if (picking) {
+        Text("المس اللون على المعاينة أو اسحب إصبعك عليه", color = MaterialTheme.colorScheme.primary)
+    }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         KEY_COLORS.forEach { c ->
             Box(
@@ -145,7 +232,9 @@ fun LayerPanel(
             )
         }
         Box(Modifier.padding(4.dp).size(32.dp).background(Color(chroma.color)).border(1.dp, Color.Gray))
-        TextButton(onClick = { picking = true }) { Text("اختر اللون من الصورة") }
+        TextButton(onClick = { onPicking(!picking) }, enabled = !busy) {
+            Text(if (picking) "إلغاء القطّارة" else "قطّارة: المس اللون")
+        }
     }
     @Composable
     fun control(label: String, value: Float, max: Float, apply: (Float) -> Chroma) {
@@ -156,55 +245,4 @@ fun LayerPanel(
     control("نعومة الحواف", chroma.smoothness, 0.4f) { chroma.copy(smoothness = it) }
     control("إزالة انعكاس اللون", chroma.spill, 0.4f) { chroma.copy(spill = it) }
 
-    if (picking) {
-        ColorPickDialog(fileOf(layer), layer, (positionMs - layer.startMs).coerceIn(0, layer.sourceMs), { picking = false }) {
-            set(layer.copy(chroma = chroma.copy(color = it)))
-            picking = false
-        }
-    }
-}
-
-/** Eyedropper: tap the layer's own frame to choose the background colour. */
-@Composable
-private fun ColorPickDialog(file: File, layer: Layer, atMs: Long, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    val bitmap by produceState<Bitmap?>(null, file) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                if (layer.kind == Kind.IMAGE) {
-                    loadImage(file, 720)
-                } else {
-                    val r = MediaMetadataRetriever()
-                    try {
-                        r.setDataSource(file.path)
-                        r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
-                    } finally {
-                        r.release()
-                    }
-                }
-            }.getOrNull()
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("المس لون الخلفية") },
-        text = {
-            val b = bitmap
-            if (b == null) {
-                LinearProgressIndicator()
-            } else {
-                Image(
-                    b.asImageBitmap(), null,
-                    Modifier.fillMaxWidth().heightIn(max = 360.dp).aspectRatio(b.width.toFloat() / b.height)
-                        .pointerInput(b) {
-                            detectTapGestures { at ->
-                                val x = (at.x / size.width * b.width).toInt().coerceIn(0, b.width - 1)
-                                val y = (at.y / size.height * b.height).toInt().coerceIn(0, b.height - 1)
-                                onPick(b.getPixel(x, y) or 0xFF000000.toInt())
-                            }
-                        },
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
-    )
 }

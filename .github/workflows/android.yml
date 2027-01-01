@@ -29,6 +29,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Fetch real SVGA files for the tests (not committed)
+        run: |
+          git clone --depth 1 https://github.com/yyued/SVGA-Samples /tmp/svga-samples
+          mkdir -p app/src/androidTest/assets
+          cp /tmp/svga-samples/*.svga app/src/androidTest/assets/
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -45,9 +50,9 @@ jobs:
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.2.0
+          TAG: v0.3.0
         run: |
           mv app-debug.apk StudioCat.apk
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - التركيب والكروما"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - قطارة الكروما و SVGA"
           gh release upload "$TAG" StudioCat.apk -R "$GITHUB_REPOSITORY" --clobber

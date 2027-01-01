@@ -5,7 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.MediaMetadataRetriever
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.media3.transformer.ExportException
@@ -130,5 +135,46 @@ class LayersTest {
         } finally {
             store.delete(created.id)
         }
+    }
+
+    /** A darker screen than pure green must go once its colour is picked. */
+    @Test fun previewEyedropperKeysTheTouchedColour() {
+        val store = Store(context)
+        val created = store.create("dropper-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            image(File(store.dir(created.id), "screen.png"), Color.rgb(30, 160, 60), Color.RED)
+            val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 5_000)
+            val layer = Layer("l", "screen.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 5_000, scale = 1f)
+            store.save(created.copy(clips = listOf(clip), layers = listOf(layer)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("dropper-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithText("طبقة 1").performClick()
+            settle()
+            compose.onNode(isToggleable()).performScrollTo().performClick()
+            settle()
+            compose.onNodeWithTag("eyedropper").performTouchInput { click(percentOffset(0.08f, 0.5f)) }
+            settle()
+            settle()
+            val saved = store.load(created.id)!!.layers[0].chroma
+            assertTrue("chroma is $saved", saved.enabled && Color.green(saved.color) in 140..180)
+            val shot = instrumentation.uiAutomation.takeScreenshot()
+            var screen = 0
+            for (y in 0 until shot.height step 4) for (x in 0 until shot.width step 4) {
+                val c = shot.getPixel(x, y)
+                if (Color.green(c) in 140..180 && Color.red(c) < 60 && Color.blue(c) in 40..80) screen++
+            }
+            // Only the small colour swatch in the panel may still show it.
+            assertTrue("$screen screen coloured samples left", screen < 200)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    private fun settle() = repeat(15) {
+        compose.mainClock.advanceTimeBy(100)
+        Thread.sleep(100)
     }
 }

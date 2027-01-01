@@ -2,7 +2,7 @@ package com.studiocat.app
 
 const val MIN_CLIP_MS = 100L
 
-enum class Kind { VIDEO, IMAGE }
+enum class Kind { VIDEO, IMAGE, SVGA }
 
 /** [sourceMs] is the file's full length; [startMs] and [endMs] are the used range. */
 data class Clip(
@@ -45,6 +45,19 @@ data class Layer(
     val chroma: Chroma = Chroma(),
 ) {
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
+
+    /** Where a canvas point falls inside the layer (0..1 from its top left), or null if outside. */
+    fun uvAt(canvasW: Int, canvasH: Int, px: Float, py: Float): Pair<Float, Float>? {
+        val c = corners(canvasW, canvasH)
+        fun along(to: Int): Float {
+            val ex = c[to] - c[0]
+            val ey = c[to + 1] - c[1]
+            return ((px - c[0]) * ex + (py - c[1]) * ey) / (ex * ex + ey * ey)
+        }
+        val u = along(2)
+        val v = along(4)
+        return if (u in 0f..1f && v in 0f..1f) u to v else null
+    }
 
     /** Corners (top left, top right, bottom left, bottom right) as x,y pairs in canvas pixels. */
     fun corners(canvasW: Int, canvasH: Int): FloatArray {

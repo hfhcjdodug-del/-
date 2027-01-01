@@ -34,7 +34,15 @@ void main() {
     vec3 rgb = c.rgb / max(c.a, 0.001);
     float alpha = c.a;
     if (uKeyOn > 0.5) {
-        float d = length(cbcr(uKey)) < 0.08 ? distance(rgb, uKey) / 1.732 : distance(cbcr(rgb), cbcr(uKey));
+        vec2 k = cbcr(uKey);
+        float d;
+        if (length(k) < 0.08) {
+            d = distance(rgb, uKey) / 1.732;
+        } else {
+            // Shadows and highlights of the screen keep its hue with less or more chroma.
+            vec2 p = cbcr(rgb);
+            d = distance(p, k * clamp(dot(p, k) / dot(k, k), 0.55, 1.3));
+        }
         alpha *= smoothstep(uSimilarity, uSimilarity + uSmoothness + 0.001, d);
         float s = (1.0 - smoothstep(uSimilarity, uSimilarity + uSpill + 0.001, d)) * step(0.001, uSpill);
         rgb = mix(rgb, vec3(dot(rgb, vec3(0.299, 0.587, 0.114))), s);
@@ -146,5 +154,26 @@ class Painter {
     fun release() {
         GLES20.glDeleteProgram(image)
         GLES20.glDeleteProgram(video)
+    }
+}
+
+/** An SVGA animation as a 2D texture, redrawn only when its frame changes. */
+class SvgaTexture(private val movie: SvgaMovie) {
+    private val bitmap = Bitmap.createBitmap(movie.width, movie.height, Bitmap.Config.ARGB_8888)
+    val texture = newTexture(GLES20.GL_TEXTURE_2D)
+    private var shown = -1
+
+    fun show(ms: Long) {
+        val frame = movie.frameAt(ms)
+        if (frame == shown) return
+        movie.render(frame, bitmap)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        shown = frame
+    }
+
+    fun release() {
+        GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
+        bitmap.recycle()
     }
 }

@@ -46,6 +46,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var selected by remember { mutableIntStateOf(0) }
     var selectedLayer by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -122,6 +123,23 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
     }
 
+    val svgaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importing = true
+        val at = positionMs.coerceIn(0, maxOf(0, project.durationMs - MIN_CLIP_MS))
+        scope.launch {
+            val layer = withContext(Dispatchers.IO) {
+                store.importSvga(project.id, uri, at, context.contentResolver)
+            }
+            if (layer == null) message = "تعذر قراءة ملف SVGA" else {
+                project = project.copy(layers = project.layers + layer)
+                selectedLayer = layer.id
+                picking = false
+            }
+            importing = false
+        }
+    }
+
     fun startExport() {
         player.pause()
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
@@ -165,6 +183,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         Preview(
             player, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
             onTransform = { layer -> project = project.replace(layer) },
+            picking = picking,
+            onPicked = { picking = false },
+            fileOfPicked = { store.media(project.id, it) },
             modifier = Modifier.fillMaxWidth().weight(1f),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,8 +231,25 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             positionMs = positionMs,
             busy = busy,
             fileOf = { store.media(project.id, it) },
-            onSelect = { selectedLayer = it },
+            onSelect = { selectedLayer = it; picking = false },
             onAdd = { layerPicker.launch(arrayOf("video/*", "image/*")) },
+            onAddSvga = { svgaPicker.launch(arrayOf("*/*")) },
+            picking = picking,
+            onPicking = { on ->
+                picking = on
+                val layer = project.layer(selectedLayer)
+                if (on && layer != null) {
+                    player.pause()
+                    // The layer must be on screen to be touched.
+                    if (!layer.visibleAt(positionMs)) {
+                        var offset = 0L
+                        val i = project.clips.indexOfFirst { c ->
+                            (layer.startMs < offset + c.durationMs).also { hit -> if (!hit) offset += c.durationMs }
+                        }
+                        if (i >= 0) player.seekTo(i, layer.startMs - offset)
+                    }
+                }
+            },
             onChange = { update(it) },
         )
         if (hasClip && selectedLayer == null) {

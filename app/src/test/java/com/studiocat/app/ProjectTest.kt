@@ -29,4 +29,12 @@ class ProjectTest {
         assertEquals(listOf("b"), two.remove(0).clips.map { it.id })
         assertEquals(two, two.move(0, -1))
     }
+
+    @Test fun touchMapsIntoTheLayer() {
+        val layer = Layer("l", "x", Kind.IMAGE, 100, 50, 1_000, 0, 1_000, scale = 0.5f)
+        // On a 200 x 100 canvas the layer covers x 50..150, y 25..75.
+        assertEquals(0.5f to 0.5f, layer.uvAt(200, 100, 100f, 50f))
+        assertEquals(0f to 0f, layer.uvAt(200, 100, 50f, 25f))
+        assertEquals(null, layer.uvAt(200, 100, 10f, 50f))
+    }
 }

@@ -1,5 +1,6 @@
 package com.studiocat.app
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -129,6 +130,35 @@ fun Store.importLayer(projectId: String, uri: Uri, atMs: Long): Layer? {
         val duration = if (clip.kind == Kind.IMAGE) IMAGE_DEFAULT_MS else clip.sourceMs
         Layer(clip.id, clip.file, clip.kind, w, h, clip.sourceMs, atMs, duration)
     }.onFailure { file.delete() }.getOrNull()
+}
+
+/** Copies an SVGA animation into the project as a layer. Returns null if it cannot be read. */
+fun Store.importSvga(projectId: String, uri: Uri, atMs: Long, resolver: ContentResolver): Layer? {
+    val id = UUID.randomUUID().toString()
+    val file = File(dir(projectId), "$id.svga")
+    return runCatching {
+        resolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+        val movie = SvgaMovie.load(file)
+        Layer(id, file.name, Kind.SVGA, movie.width, movie.height, movie.durationMs, atMs, movie.durationMs, scale = 1f)
+    }.onFailure { file.delete() }.getOrNull()
+}
+
+/** The layer's own picture at [atMs] into it, used by the eyedropper. */
+fun layerFrame(file: File, kind: Kind, atMs: Long): Bitmap? = when (kind) {
+    Kind.IMAGE -> loadImage(file, 720)
+    Kind.SVGA -> SvgaMovie.load(file).let { movie ->
+        Bitmap.createBitmap(movie.width, movie.height, Bitmap.Config.ARGB_8888)
+            .also { movie.render(movie.frameAt(atMs), it) }
+    }
+    Kind.VIDEO -> {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(file.path)
+            r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+        } finally {
+            r.release()
+        }
+    }
 }
 
 /** Upright decoding (honours EXIF), capped so a large photo does not exhaust memory. */
