@@ -42,8 +42,9 @@ fun composition(
     fileOf: (Clip) -> File,
     width: Int,
     height: Int,
-    layerFileOf: (Layer) -> File = { error("no layer files") },
     audioFileOf: (AudioTrack) -> File = { error("no audio files") },
+    // Last, so that callers can pass it as a trailing lambda.
+    layerFileOf: (Layer) -> File = { error("no layer files") },
 ): Composition {
     val frame = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
     val items = project.clips.map { clip ->
