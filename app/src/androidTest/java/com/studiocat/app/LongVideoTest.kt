@@ -1,0 +1,100 @@
+package com.studiocat.app
+
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** A 20 minute 1080p clip, which CI puts on the emulator, and shrinking it at import. */
+@RunWith(AndroidJUnit4::class)
+class LongVideoTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+
+    /** Read through the shell, because the app itself may not open files there. */
+    private fun fetch(to: File) {
+        val pipe = instrumentation.uiAutomation.executeShellCommand("cat /data/local/tmp/long.mp4")
+        ParcelFileDescriptor.AutoCloseInputStream(pipe).use { input -> to.outputStream().use { input.copyTo(it) } }
+    }
+
+    private fun run(seconds: Int) = repeat(seconds * 5) {
+        compose.mainClock.advanceTimeBy(200)
+        Thread.sleep(200)
+    }
+
+    @Test fun editorSurvivesATwentyMinuteClip() {
+        val store = Store(context)
+        val created = store.create("long-test")
+        try {
+            val file = File(store.dir(created.id), "long.mp4")
+            fetch(file)
+            assumeTrue("no long video on this device", file.length() > 1_000_000)
+            val ms = videoDurationMs(file)
+            assertTrue("duration $ms", ms > 1_100_000)
+            store.save(created.copy(clips = listOf(Clip("v", file.name, Kind.VIDEO, ms, 0, ms))))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("long-test").performClick()
+            compose.mainClock.autoAdvance = false
+            run(5)
+            compose.onNodeWithContentDescription("تشغيل").performClick()
+            run(60)
+            repeat(5) {
+                compose.onNodeWithTag("timeline").performTouchInput { swipeLeft() }
+                run(2)
+            }
+            compose.onNodeWithTag("preview").assertIsDisplayed()
+            val runtime = Runtime.getRuntime()
+            android.util.Log.i("TestRunner", "long clip java heap ${(runtime.totalMemory() - runtime.freeMemory()) shr 20} MB")
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    @Test fun shrinkingMakesASmallerCopy() {
+        val dir = File(context.cacheDir, "shrink").apply { mkdirs() }
+        val source = File(dir, "source.mp4")
+        fetch(source)
+        assumeTrue("no long video on this device", source.length() > 1_000_000)
+        // Only the first seconds are needed.
+        val short = File(dir, "short.mp4").apply { delete() }
+        val done = java.util.concurrent.CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            val clip = Clip("v", source.name, Kind.VIDEO, 1_200_000, 0, 3_000)
+            export(context, composition(Project("p", "t", listOf(clip)), { source }, 1920, 1080), short) { done.countDown() }
+        }
+        assertTrue(done.await(3, java.util.concurrent.TimeUnit.MINUTES))
+        source.delete()
+        val uri = Uri.fromFile(short)
+        val size = videoSize(context, uri)!!
+        assertEquals(1920 to 1080, size)
+        val out = File(dir, "small.mp4").apply { delete() }
+        var last = 0
+        runBlocking(Dispatchers.Main) { shrink(context, uri, size, 480, out) { last = it } }
+        val small = videoSize(context, Uri.fromFile(out))!!
+        assertTrue("size $small", small.second == 480 && small.first in 848..854)
+    }
+
+    @Test fun timeLeftIsRoughlyRight() {
+        assertEquals("باقي تقريباً 30 ثانية", timeLeft(25, 10_000))
+        assertEquals("باقي تقريباً 1 دقيقة و 30 ثانية", timeLeft(10, 10_000))
+    }
+}

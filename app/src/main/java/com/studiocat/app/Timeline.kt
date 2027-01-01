@@ -2,6 +2,7 @@ package com.studiocat.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.media.MediaMetadataRetriever
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -264,7 +265,7 @@ private fun ClipBlock(
         if (missing.isEmpty()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             runCatching {
-                FrameReader(file, clip.kind).use { reader ->
+                FrameReader(file, clip.kind, clip.sourceMs > 60_000).use { reader ->
                     for (at in missing) {
                         ensureActive()
                         val bitmap = reader.frame(at) ?: continue
@@ -310,14 +311,19 @@ private fun ClipBlock(
 }
 
 /** Small frames of one file, decoded one after another with a single decoder. */
-private class FrameReader(private val file: File, private val kind: Kind) : AutoCloseable {
+private class FrameReader(private val file: File, private val kind: Kind, private val long: Boolean) : AutoCloseable {
     private val retriever =
         if (kind == Kind.VIDEO) MediaMetadataRetriever().apply { setDataSource(file.path) } else null
 
     fun frame(atMs: Long): Bitmap? {
         val r = retriever ?: return image()
-        return r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let {
-            Bitmap.createScaledBitmap(it, maxOf(1, it.width * 112 / it.height), 112, true)
+        // On long files the nearest key frame is enough and many times faster than the exact one.
+        val option = if (long) MediaMetadataRetriever.OPTION_CLOSEST_SYNC else MediaMetadataRetriever.OPTION_CLOSEST
+        // Ask for a small frame, so a full size one is never held in memory.
+        if (Build.VERSION.SDK_INT >= 27) return r.getScaledFrameAtTime(atMs * 1000, option, 224, 112)
+        return r.getFrameAtTime(atMs * 1000, option)?.let { full ->
+            Bitmap.createScaledBitmap(full, maxOf(1, full.width * 112 / full.height), 112, true)
+                .also { if (it !== full) full.recycle() }
         }
     }
 

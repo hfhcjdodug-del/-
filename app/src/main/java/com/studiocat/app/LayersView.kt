@@ -194,7 +194,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
             main.post {
                 pending.remove(layer.id)
                 if (!ready || layers.none { it.id == layer.id }) return@post
-                players[layer.id] = ExoPlayer.Builder(context).build().apply {
+                players[layer.id] = previewPlayer(context).apply {
                     volume = 0f
                     setVideoSurface(source.surface)
                     setMediaItem(MediaItem.fromUri(uri))

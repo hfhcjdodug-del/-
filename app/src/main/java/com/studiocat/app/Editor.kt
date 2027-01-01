@@ -2,6 +2,11 @@
 
 package com.studiocat.app
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import android.os.SystemClock
+import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
@@ -55,17 +60,23 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var trimming by remember { mutableStateOf(false) }
     var styling by remember { mutableStateOf(false) }
     var importPercent by remember { mutableStateOf<Int?>(null) }
+    var importTitle by remember { mutableStateOf("") }
+    var importJob by remember { mutableStateOf<Job?>(null) }
+    var startedAt by remember { mutableLongStateOf(0) }
+    // Picked videos waiting for the user to choose a quality; the flag says they become a layer.
+    var pending by remember { mutableStateOf<Pair<List<Uri>, Boolean>?>(null) }
     var choosingQuality by remember { mutableStateOf(false) }
     var savedSize by remember { mutableStateOf("") }
     var selectedAudio by remember { mutableStateOf<String?>(null) }
     val history = remember { History(initial) }
     var historyTick by remember { mutableIntStateOf(0) }
 
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember { previewPlayer(context) }
     DisposableEffect(Unit) { onDispose { player.release(); exporter?.cancel() } }
-    DisposableEffect(exporter != null) {
+    val working = exporter != null || importJob != null
+    DisposableEffect(working) {
         val window = (context as? ComponentActivity)?.window
-        if (exporter != null) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (working) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
@@ -119,50 +130,75 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    fun runImport(uris: List<Uri>, asLayer: Boolean, quality: ImportQuality) {
         importing = true
-        scope.launch {
+        val at = positionMs.coerceIn(0, maxOf(0, project.durationMs - MIN_CLIP_MS))
+        importJob = scope.launch {
+            var failed = 0
             var full = false
-            val clips = withContext(Dispatchers.IO) {
-                uris.mapNotNull { uri ->
-                    try {
-                        store.import(project.id, uri) { importPercent = it }
+            try {
+                uris.forEachIndexed { n, uri ->
+                    importTitle = if (uris.size > 1) "جاري إضافة المقطع ${n + 1} من ${uris.size}" else "جاري إضافة المقطع"
+                    importPercent = 0
+                    startedAt = SystemClock.elapsedRealtime()
+                    val size = withContext(Dispatchers.IO) { videoSize(context, uri) }
+                    val side = quality.side
+                    val clip = try {
+                        if (side != null && size != null && minOf(size.first, size.second) > side) {
+                            val out = File(store.dir(project.id), "${UUID.randomUUID()}.mp4")
+                            shrink(context, uri, size, side, out) { importPercent = it }
+                            withContext(Dispatchers.IO) { store.adopt(out) }
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                // ensureActive stops a long copy as soon as it is cancelled.
+                                store.import(project.id, uri) { ensureActive(); importPercent = it }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: NoSpaceException) {
                         full = true
                         null
+                    } catch (e: Exception) {
+                        null
+                    }
+                    ensureActive()
+                    if (!asLayer) {
+                        if (clip != null) update(project.copy(clips = project.clips + clip)) else failed++
+                    } else {
+                        val layer = clip?.let { c -> withContext(Dispatchers.IO) { store.layerOf(project.id, c, at) } }
+                        if (layer == null) failed++ else {
+                            project = project.copy(layers = project.layers + layer)
+                            selectedLayer = layer.id
+                        }
                     }
                 }
+                if (failed > 0) message = if (full) NO_SPACE else "تعذر استيراد $failed ملف"
+            } finally {
+                importPercent = null
+                importJob = null
+                importing = false
             }
-            update(project.copy(clips = project.clips + clips))
-            val failed = uris.size - clips.size
-            if (failed > 0) message = if (full) NO_SPACE else "تعذر استيراد $failed ملف"
-            importPercent = null
-            importing = false
         }
     }
 
-    val layerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        importing = true
-        val at = positionMs.coerceIn(0, maxOf(0, project.durationMs - MIN_CLIP_MS))
+    /** Videos first ask how sharp they should be kept; pictures go straight in. */
+    fun picked(uris: List<Uri>, asLayer: Boolean) {
+        if (uris.isEmpty()) return
         scope.launch {
-            var full = false
-            val layer = withContext(Dispatchers.IO) {
-                try {
-                    store.importLayer(project.id, uri, at) { importPercent = it }
-                } catch (e: NoSpaceException) {
-                    full = true
-                    null
-                }
+            val video = withContext(Dispatchers.IO) {
+                uris.any { uri -> videoSize(context, uri)?.let { minOf(it.first, it.second) > 480 } == true }
             }
-            importPercent = null
-            if (layer == null) message = if (full) NO_SPACE else "تعذر استيراد الملف" else {
-                project = project.copy(layers = project.layers + layer)
-                selectedLayer = layer.id
-            }
-            importing = false
+            if (video) pending = uris to asLayer else runImport(uris, asLayer, ImportQuality.ORIGINAL)
         }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        picked(uris, false)
+    }
+
+    val layerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        picked(listOfNotNull(uri), true)
     }
 
     val svgaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -224,6 +260,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         player.pause()
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
         progress = 0
+        startedAt = SystemClock.elapsedRealtime()
         try {
             val (width, height) = canvasSize(project.ratio, quality.side ?: store.sourceSide(project))
             val comp = composition(
@@ -476,9 +513,6 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             }
             ToolButton(Icons.delete, "حذف المقطع", !busy && hasClip) { update(project.remove(selected)) }
         }
-        importPercent?.let {
-            Text("جاري الإضافة… " + ltr("$it%"), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-        }
         if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 
@@ -513,11 +547,53 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         )
     }
 
+    importPercent?.let { percent ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("$importTitle… " + ltr("$percent%")) },
+            text = {
+                Column {
+                    LinearProgressIndicator(progress = { percent / 100f }, Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(timeLeft(percent, SystemClock.elapsedRealtime() - startedAt))
+                }
+            },
+            confirmButton = { TextButton(onClick = { importJob?.cancel() }) { Text("إلغاء") } },
+        )
+    }
+    pending?.let { (uris, asLayer) ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("دقة المقطع") },
+            text = {
+                Column {
+                    ImportQuality.entries.forEach { q ->
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp))
+                                .background(Tile).clickable { pending = null; runImport(uris, asLayer, q) }.padding(12.dp),
+                        ) {
+                            Text(q.label)
+                            Text(q.detail, style = MaterialTheme.typography.bodySmall, color = Accent)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pending = null }) { Text("إلغاء") } },
+        )
+    }
+
     if (exporter != null) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("جاري التصدير… $progress%") },
-            text = { LinearProgressIndicator(progress = { progress / 100f }) },
+            text = {
+                Column {
+                    LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(timeLeft(progress, SystemClock.elapsedRealtime() - startedAt))
+                    Text("خلي التطبيق مفتوح لحد ما يخلص", style = MaterialTheme.typography.bodySmall)
+                }
+            },
             confirmButton = { TextButton(onClick = { exporter?.cancel(); exporter = null }) { Text("إلغاء") } },
         )
     }

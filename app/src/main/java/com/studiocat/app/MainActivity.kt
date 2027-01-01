@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         setContent {
             MaterialTheme(colorScheme = StudioColors) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -44,6 +47,19 @@ private fun App() {
     var openId by remember { mutableStateOf<String?>(null) }
     var projects by remember { mutableStateOf(store.list()) }
     var toDelete by remember { mutableStateOf<Project?>(null) }
+    var crash by remember { mutableStateOf(CrashLog.take(context)) }
+    val clipboard = LocalClipboardManager.current
+    crash?.let { report ->
+        AlertDialog(
+            onDismissRequest = { crash = null },
+            title = { Text("التطبيق توقف آخر مرة") },
+            text = { Text("انسخ التقرير ودزه حتى نعرف السبب.") },
+            confirmButton = {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(report)); crash = null }) { Text("نسخ التقرير") }
+            },
+            dismissButton = { TextButton(onClick = { crash = null }) { Text("إغلاق") } },
+        )
+    }
     val open = openId?.let { store.load(it) }
 
     if (open != null) {

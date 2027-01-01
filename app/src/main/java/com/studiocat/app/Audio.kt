@@ -65,7 +65,7 @@ fun AudioPreview(tracks: List<AudioTrack>, fileOf: (AudioTrack) -> File, positio
         players.keys.filter { it !in ids }.forEach { players.remove(it)?.release() }
         tracks.forEach { track ->
             val player = players.getOrPut(track.id) {
-                ExoPlayer.Builder(context).build().apply {
+                previewPlayer(context).apply {
                     setMediaItem(MediaItem.fromUri(Uri.fromFile(fileOf(track))))
                     prepare()
                 }

@@ -168,16 +168,22 @@ class Store(private val context: Context) {
                     }
                 }
             }
-            if (kind == Kind.IMAGE) {
-                Clip(id, file.name, kind, IMAGE_MAX_MS, 0, IMAGE_DEFAULT_MS)
-            } else {
-                val ms = videoDurationMs(file)
-                require(ms >= MIN_CLIP_MS)
-                Clip(id, file.name, kind, ms, 0, ms)
-            }
+            clipOf(file, id, kind)
         }.onFailure { file.delete() }.getOrNull()
     }
 }
+
+private fun clipOf(file: File, id: String, kind: Kind): Clip = if (kind == Kind.IMAGE) {
+    Clip(id, file.name, kind, IMAGE_MAX_MS, 0, IMAGE_DEFAULT_MS)
+} else {
+    val ms = videoDurationMs(file)
+    require(ms >= MIN_CLIP_MS)
+    Clip(id, file.name, kind, ms, 0, ms)
+}
+
+/** A video that was written straight into the project folder, named after its id. */
+fun Store.adopt(file: File): Clip? =
+    runCatching { clipOf(file, file.nameWithoutExtension, Kind.VIDEO) }.onFailure { file.delete() }.getOrNull()
 
 /** The shorter side of the sharpest clip on the main track, for "original quality" export. */
 fun Store.sourceSide(project: Project): Int {
@@ -196,9 +202,8 @@ fun Store.sourceSide(project: Project): Int {
     return (sides.maxOrNull() ?: 1080).coerceIn(360, 2160)
 }
 
-/** Imports a file and turns it into a layer starting at [atMs]. */
-fun Store.importLayer(projectId: String, uri: Uri, atMs: Long, onProgress: (Int) -> Unit = {}): Layer? {
-    val clip = import(projectId, uri, onProgress) ?: return null
+/** Turns an imported file into a layer starting at [atMs]. */
+fun Store.layerOf(projectId: String, clip: Clip, atMs: Long): Layer? {
     val file = media(projectId, clip)
     return runCatching {
         val (w, h) = mediaSize(file, clip.kind)

@@ -10,8 +10,8 @@ android {
         applicationId = "com.studiocat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.9.0"
+        versionCode = 11
+        versionName = "0.9.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // A stuck test fails with its stack instead of hanging the whole run.
         testInstrumentationRunnerArguments["timeout_msec"] = "240000"
@@ -20,7 +20,8 @@ android {
     signingConfigs {
         getByName("debug") { storeFile = rootProject.file("test-signing.jks") }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        buildConfig = true compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
