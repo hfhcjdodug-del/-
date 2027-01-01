@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.MediaMetadataRetriever
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -166,7 +167,7 @@ class LayersTest {
             compose.onNodeWithText("dropper-test").performClick()
             compose.mainClock.autoAdvance = false
             settle()
-            compose.onNodeWithText("طبقة 1").performClick()
+            compose.onNodeWithText("⇆ طبقة 1").performClick()
             settle()
             compose.onNode(isToggleable()).performScrollTo().performClick()
             settle()
@@ -183,6 +184,33 @@ class LayersTest {
             }
             // Only the small colour swatch in the panel may still show it.
             assertTrue("$screen screen coloured samples left", screen < 200)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    @Test fun draggingTheTimelineBarMovesTheLayer() {
+        val store = Store(context)
+        val created = store.create("drag-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            image(File(store.dir(created.id), "red.png"), Color.RED)
+            val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 5_000)
+            val layer = Layer("l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 2_000)
+            store.save(created.copy(clips = listOf(clip), layers = listOf(layer)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("drag-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithText("⇆ طبقة 1").performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(12f, 0f)) }
+                up()
+            }
+            settle()
+            settle()
+            val start = store.load(created.id)!!.layers[0].startMs
+            assertTrue("start is $start", start > 200)
         } finally {
             store.delete(created.id)
         }

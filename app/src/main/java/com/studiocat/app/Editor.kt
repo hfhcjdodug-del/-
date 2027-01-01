@@ -275,6 +275,12 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 seekTimeline(project.offsetOf(i))
             },
             onLayer = { selectLayer(if (it == selectedLayer) null else it) },
+            onMoveLayer = { id, start ->
+                if (id != selectedLayer) selectLayer(id)
+                val layer = project.layer(id)
+                // The recorded path counts from the layer's start, so it moves along.
+                if (layer != null && !busy) project = project.replace(layer.copy(startMs = start))
+            },
         )
         if (trackedLayer != null) {
             Column(

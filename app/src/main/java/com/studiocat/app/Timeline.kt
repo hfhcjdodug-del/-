@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
@@ -48,12 +50,15 @@ fun Timeline(
     onScrub: (Long) -> Unit,
     onClip: (Int) -> Unit,
     onLayer: (String) -> Unit,
+    onMoveLayer: (String, Long) -> Unit,
 ) {
     val scroll = rememberScrollState()
     val dragged by scroll.interactionSource.collectIsDraggedAsState()
     var byUser by remember { mutableStateOf(false) }
     val pxPerMs = with(LocalDensity.current) { DP_PER_SECOND.dp.toPx() } / 1000f
     val scrub by rememberUpdatedState(onScrub)
+    val move by rememberUpdatedState(onMoveLayer)
+    val current by rememberUpdatedState(project)
 
     LaunchedEffect(dragged, scroll.isScrollInProgress) {
         if (dragged) byUser = true else if (!scroll.isScrollInProgress) byUser = false
@@ -82,7 +87,7 @@ fun Timeline(
                     }
                     Column(Modifier.heightIn(max = 60.dp).verticalScroll(rememberScrollState())) {
                         project.layers.forEachIndexed { i, layer ->
-                            Box(
+                            key(layer.id) { Box(
                                 Modifier.padding(start = length(layer.startMs), top = 3.dp)
                                     .wrapContentWidth(Alignment.Start, unbounded = true)
                                     .width(length(layer.durationMs).coerceAtLeast(56.dp))
@@ -90,11 +95,27 @@ fun Timeline(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (layer.id == selectedLayer) Accent else Color(0xFF3A3560))
                                     .clickable { onLayer(layer.id) }
+                                    // Dragging a bar changes when the layer appears; a drag elsewhere scrubs.
+                                    .pointerInput(pxPerMs) {
+                                        var from = 0L
+                                        var moved = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                from = current.layer(layer.id)?.startMs ?: 0
+                                                moved = 0f
+                                            },
+                                        ) { change, dx ->
+                                            change.consume()
+                                            moved += dx
+                                            val last = (current.durationMs - MIN_CLIP_MS).coerceAtLeast(0)
+                                            move(layer.id, (from + (moved / pxPerMs).toLong()).coerceIn(0, last))
+                                        }
+                                    }
                                     .padding(horizontal = 8.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                Text("طبقة ${i + 1}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
+                                Text("⇆ طبقة ${i + 1}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            } }
                         }
                     }
                 }
