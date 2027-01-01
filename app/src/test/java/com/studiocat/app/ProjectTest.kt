@@ -137,11 +137,9 @@ class ProjectTest {
         assertEquals(1_000_000L, p.durationMs)
         assertEquals(500, p.indexAt(500_000))
         assertEquals(499, p.indexAt(499_999))
-        assertEquals(0 to 700_123L, p.playerPosition(700_123))
         // Removing a piece leaves a gap, so the file is read in two parts.
         val q = p.remove(10)
         assertEquals(2, q.playlist.size)
-        assertEquals(1 to 5L, q.playerPosition(10_005))
-        assertEquals(10_005L, q.timelinePosition(1, 5))
+        assertEquals(11_000L, q.playlist[1].startMs)
     }
 }

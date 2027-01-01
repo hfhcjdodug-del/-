@@ -292,21 +292,6 @@ data class Project(
         out
     }
 
-    /** The playlist item holding timeline position [ms] and the position inside it. */
-    fun playerPosition(ms: Long): Pair<Int, Long> {
-        var offset = 0L
-        var i = 0
-        while (i < playlist.lastIndex && ms >= offset + playlist[i].durationMs) offset += playlist[i++].durationMs
-        return i to (ms - offset).coerceAtLeast(0)
-    }
-
-    /** The timeline position of [position] inside playlist item [index]. */
-    fun timelinePosition(index: Int, position: Long): Long {
-        var offset = 0L
-        for (i in 0 until index.coerceIn(0, playlist.size)) offset += playlist[i].durationMs
-        return offset + position
-    }
-
     /** Splits clip [index] at [atMs] (relative to the clip). Returns this if a half would be too short. */
     fun split(index: Int, atMs: Long, newId: String): Project {
         val c = clips.getOrNull(index) ?: return this

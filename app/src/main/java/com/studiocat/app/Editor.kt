@@ -37,7 +37,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
@@ -91,6 +90,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var historyTick by remember { mutableIntStateOf(0) }
 
     val player = remember { previewPlayer(context) }
+    val timeline = remember { TimelinePlayer(player) }
     DisposableEffect(Unit) { onDispose { player.release(); exporter?.cancel() } }
     val working = exporter != null || importJob != null
     DisposableEffect(working) {
@@ -122,7 +122,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     // Turning the phone makes new video views; seeking in place draws the frame on them.
     LaunchedEffect(landscape) {
         delay(400)
-        if (!player.isPlaying && player.mediaItemCount > 0) player.seekTo(player.currentPosition)
+        if (!timeline.playing && player.mediaItemCount > 0) player.seekTo(player.currentPosition)
     }
     LaunchedEffect(project.videoVolume) { player.volume = project.videoVolume }
     AudioPreview(project.audios, { store.media(project.id, it) }, positionMs, playing)
@@ -133,21 +133,17 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     // staying at the same moment.
     val playlist = project.playlist.map { listOf(it.file, it.startMs, it.endMs) }
     LaunchedEffect(playlist) {
-        val items = project.playlist.map { mediaItem(store.media(project.id, it), it) }
-        if (items.isEmpty()) player.clearMediaItems() else {
-            val (index, position) = project.playerPosition(positionMs.coerceIn(0, maxOf(0, project.durationMs - 1)))
-            player.setMediaItems(items, index, position)
-        }
-        player.prepare()
+        timeline.set(project.playlist, { store.media(project.id, it) }, positionMs)
     }
     LaunchedEffect(player) {
         while (true) {
+            val wait = timeline.tick()
             if (player.mediaItemCount > 0) {
-                positionMs = project.timelinePosition(player.currentMediaItemIndex, player.currentPosition)
-                if (player.isPlaying) selected = project.indexAt(positionMs)
-                playing = player.isPlaying
+                positionMs = timeline.positionMs
+                if (timeline.playing) selected = project.indexAt(positionMs)
+                playing = timeline.playing
             }
-            delay(33)
+            delay(wait)
         }
     }
     LaunchedEffect(exporter) {
@@ -248,14 +244,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
 
     /** The exact position, read from the player rather than the last poll. */
     fun now(): Long =
-        if (player.mediaItemCount == 0) 0 else project.timelinePosition(player.currentMediaItemIndex, player.currentPosition)
+        timeline.positionMs
 
     fun seekTimeline(ms: Long) {
         if (project.clips.isEmpty()) return
         selected = project.indexAt(ms)
         positionMs = ms.coerceIn(0, project.durationMs)
-        val (index, position) = project.playerPosition(positionMs)
-        player.seekTo(index, position)
+        timeline.seek(positionMs)
     }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -344,10 +339,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     @Composable
     fun PlayButton() = FilledIconButton(
         onClick = {
-            if (player.isPlaying) player.pause() else {
-                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
-                player.play()
-            }
+            if (timeline.playing) timeline.pause() else timeline.play()
         },
         enabled = !busy && project.clips.isNotEmpty(),
     ) { Icon(if (playing) Icons.pause else Icons.play, if (playing) "إيقاف" else "تشغيل") }
@@ -374,7 +366,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             onPicked = { picking = false },
             fileOfPicked = { store.media(project.id, it) },
             modifier = modifier,
-            onEditStart = { if (player.isPlaying) player.pause() },
+            onEditStart = { if (timeline.playing) timeline.pause() },
             now = { now() },
             onZoom = { i, clip ->
                 if (!busy && i in project.clips.indices) {

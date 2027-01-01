@@ -489,6 +489,35 @@ class LayersTest {
         }
     }
 
+    /** Playback goes through cuts, removed parts and a picture, and stops at the end. */
+    @Test fun playbackJumpsBetweenPieces() {
+        val store = Store(context)
+        val created = store.create("play-test")
+        try {
+            val dir = store.dir(created.id)
+            image(File(dir, "red.png"), Color.RED)
+            image(File(dir, "blue.png"), Color.BLUE)
+            val red = Clip("r", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 4_000)
+            export(Project("p", "t", listOf(red)), dir, "video.mp4")
+            fun piece(id: String, from: Long, to: Long) = Clip(id, "video.mp4", Kind.VIDEO, 4_000, from, to)
+            val clips = listOf(
+                piece("a", 0, 600), piece("b", 1_500, 2_100), Clip("c", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 1_000),
+                piece("d", 3_000, 3_600),
+            )
+            store.save(created.copy(clips = clips))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("play-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithContentDescription("تشغيل").performClick()
+            repeat(8) { settle() }
+            compose.onNodeWithContentDescription("تشغيل").assertExists()
+            compose.onNodeWithText(ltr("${time(2_800)} / ${time(2_800)}")).assertExists()
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
     @Test fun aboutShowsTheDeveloper() {
         compose.onNodeWithTag("about").performClick()
         compose.onNodeWithText("مصطفى إيهاب علي", substring = true).assertExists()
