@@ -2,6 +2,14 @@
 
 package com.studiocat.app
 
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -67,6 +75,17 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var pending by remember { mutableStateOf<Pair<List<Uri>, Boolean>?>(null) }
     var choosingQuality by remember { mutableStateOf(false) }
     var savedSize by remember { mutableStateOf("") }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val view = LocalView.current
+    // Turned sideways, the system bars step aside so the video gets the whole screen.
+    DisposableEffect(landscape) {
+        val bars = (context as? ComponentActivity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+        if (landscape) {
+            bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
     var selectedAudio by remember { mutableStateOf<String?>(null) }
     val history = remember { History(initial) }
     var historyTick by remember { mutableIntStateOf(0) }
@@ -99,6 +118,11 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         picking = false
         update(p)
         historyTick++
+    }
+    // Turning the phone makes new video views; seeking in place draws the frame on them.
+    LaunchedEffect(landscape) {
+        delay(400)
+        if (!player.isPlaying && player.mediaItemCount > 0) player.seekTo(player.currentPosition)
     }
     LaunchedEffect(project.videoVolume) { player.volume = project.videoVolume }
     AudioPreview(project.audios, { store.media(project.id, it) }, positionMs, playing)
@@ -303,29 +327,59 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val hasClip = selected in project.clips.indices
 
     val trackedLayer = project.layer(selectedLayer)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.back, "رجوع") }
-            Text(project.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            AssistChip(
-                onClick = { update(project.copy(ratio = Ratio.entries[(project.ratio.ordinal + 1) % Ratio.entries.size])) },
-                label = { Text(ltr(project.ratio.label)) },
-                enabled = !busy,
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { choosingQuality = true },
-                enabled = !busy && project.clips.isNotEmpty(),
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("تصدير") }
+    val panelOpen = trackedLayer != null || project.audios.any { it.id == selectedAudio } || ((styling || trimming) && hasClip)
+
+    // The same pieces are arranged one above the other when upright, and around the video when turned.
+    @Composable
+    fun BackButton() = IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.back, "رجوع") }
+
+    @Composable
+    fun RatioChip() = AssistChip(
+        onClick = { update(project.copy(ratio = Ratio.entries[(project.ratio.ordinal + 1) % Ratio.entries.size])) },
+        label = { Text(ltr(project.ratio.label)) },
+        enabled = !busy,
+    )
+
+    @Composable
+    fun ExportButton() = Button(
+        onClick = { choosingQuality = true },
+        enabled = !busy && project.clips.isNotEmpty(),
+        shape = RoundedCornerShape(12.dp),
+    ) { Text("تصدير") }
+
+    @Composable
+    fun PlayButton() = FilledIconButton(
+        onClick = {
+            if (player.isPlaying) player.pause() else {
+                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
+                player.play()
+            }
+        },
+        enabled = !busy && project.clips.isNotEmpty(),
+    ) { Icon(if (playing) Icons.pause else Icons.play, if (playing) "إيقاف" else "تشغيل") }
+
+    @Composable
+    fun UndoRedo() {
+        // Reading the tick redraws these when the history changes.
+        historyTick.let {}
+        val pending = history.current != project
+        IconButton(onClick = { step(true) }, enabled = !busy && (history.canUndo || pending)) {
+            Icon(Icons.undo, "تراجع")
         }
+        IconButton(onClick = { step(false) }, enabled = !busy && history.canRedo && !pending) {
+            Icon(Icons.redo, "إعادة")
+        }
+    }
+
+    @Composable
+    fun PreviewArea(modifier: Modifier) {
         Preview(
             player, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
             onTransform = { layer -> project = project.replace(layer) },
             picking = picking,
             onPicked = { picking = false },
             fileOfPicked = { store.media(project.id, it) },
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = modifier,
             onEditStart = { if (player.isPlaying) player.pause() },
             now = { now() },
             onZoom = { i, clip ->
@@ -334,6 +388,10 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 }
             },
         )
+    }
+
+    @Composable
+    fun KeyControls() {
         trackedLayer?.let { layer ->
             // Keyframe controls; left to right like the timeline below them.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -362,31 +420,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"), Modifier.weight(1f))
-            FilledIconButton(
-                onClick = {
-                    if (player.isPlaying) player.pause() else {
-                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
-                        player.play()
-                    }
-                },
-                enabled = !busy && project.clips.isNotEmpty(),
-            ) { Icon(if (playing) Icons.pause else Icons.play, if (playing) "إيقاف" else "تشغيل") }
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                // Reading the tick redraws these when the history changes.
-                historyTick.let {}
-                val pending = history.current != project
-                IconButton(onClick = { step(true) }, enabled = !busy && (history.canUndo || pending)) {
-                    Icon(Icons.undo, "تراجع")
-                }
-                IconButton(onClick = { step(false) }, enabled = !busy && history.canRedo && !pending) {
-                    Icon(Icons.redo, "إعادة")
-                }
-            }
-        }
+    }
+
+    @Composable
+    fun Strip() {
         Timeline(
             project, { store.media(project.id, it) }, positionMs, selected, selectedLayer,
+            compact = landscape,
             onScrub = { player.pause(); seekTimeline(it) },
             // Lets the player draw frames while seeks keep arriving.
             onScrubbing = { player.setScrubbingModeEnabled(it) },
@@ -422,10 +462,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 if (layer != null && !busy) project = project.replace(layer.copy(startMs = start))
             },
         )
+    }
+
+    @Composable
+    fun Panels(box: Modifier) {
         if (trackedLayer != null) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
+                box,
             ) {
                 LayerPanel(
                     project = project,
@@ -447,22 +490,20 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             }
         } else if (project.audios.any { it.id == selectedAudio }) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
+                box,
             ) {
                 AudioPanel(project, selectedAudio, positionMs, busy) { update(it) }
             }
         } else if (styling && hasClip) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
+                box,
             ) {
                 ClipFxPanel(project, selected, busy) { update(it) }
             }
         } else if (trimming && hasClip) {
             val clip = project.clips[selected]
             var range by remember(clip) { mutableStateOf(clip.startMs.toFloat()..clip.endMs.toFloat()) }
-            Column(Modifier.padding(horizontal = 16.dp)) {
+            Column(box) {
                 Text("قص المقطع ${selected + 1}: " + ltr("${time(range.start.toLong())} – ${time(range.endInclusive.toLong())}"))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     RangeSlider(
@@ -475,12 +516,17 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().testTag("toolbar").background(Panel).horizontalScroll(rememberScrollState()).padding(4.dp),
-        ) {
-            ToolButton(Icons.add, "استيراد", !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    }
+
+    @Composable
+    fun Tools() {
+        @Composable
+        fun Tool(image: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) =
+            ToolButton(image, label, enabled, compact = landscape, onClick = onClick)
+
+            Tool(Icons.add, "استيراد", !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
             val song = selectedAudio?.takeIf { id -> project.audios.any { it.id == id } }
-            ToolButton(Icons.split, "تقسيم", !busy && (hasClip || trackedLayer != null || song != null)) {
+            Tool(Icons.split, "تقسيم", !busy && (hasClip || trackedLayer != null || song != null)) {
                 player.pause()
                 val newId = UUID.randomUUID().toString()
                 val layerId = selectedLayer
@@ -495,40 +541,92 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     update(next)
                 }
             }
-            ToolButton(Icons.effects, "مؤثرات", !busy && hasClip) {
+            Tool(Icons.effects, "مؤثرات", !busy && hasClip) {
                 selectLayer(null)
                 trimming = false
                 styling = !styling
             }
-            ToolButton(Icons.layers, "تركيب", !busy && project.clips.isNotEmpty()) {
+            Tool(Icons.layers, "تركيب", !busy && project.clips.isNotEmpty()) {
                 selectLayer(null)
                 layerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
-            ToolButton(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
+            Tool(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
                 selectLayer(null)
                 svgaPicker.launch(arrayOf("*/*"))
             }
-            ToolButton(Icons.music, "موسيقى", !busy && project.clips.isNotEmpty()) {
+            Tool(Icons.music, "موسيقى", !busy && project.clips.isNotEmpty()) {
                 selectLayer(null)
                 audioPicker.launch(arrayOf("audio/*"))
             }
-            ToolButton(Icons.mute, if (project.videoVolume > 0f) "كتم الفيديو" else "صوت الفيديو", !busy && project.clips.isNotEmpty()) {
+            Tool(Icons.mute, if (project.videoVolume > 0f) "كتم الفيديو" else "صوت الفيديو", !busy && project.clips.isNotEmpty()) {
                 update(project.copy(videoVolume = if (project.videoVolume > 0f) 0f else 1f))
             }
-            ToolButton(Icons.trim, "قص", !busy && hasClip) { selectLayer(null); styling = false; trimming = !trimming }
-            ToolButton(Icons.earlier, "تقديم", !busy && selected > 0) {
+            Tool(Icons.trim, "قص", !busy && hasClip) { selectLayer(null); styling = false; trimming = !trimming }
+            Tool(Icons.earlier, "تقديم", !busy && selected > 0) {
                 val i = selected
                 selected = (i - 1).coerceAtLeast(0)
                 update(project.move(i, -1))
             }
-            ToolButton(Icons.later, "تأخير", !busy && selected < project.clips.lastIndex) {
+            Tool(Icons.later, "تأخير", !busy && selected < project.clips.lastIndex) {
                 val i = selected
                 selected = (i + 1).coerceAtMost(project.clips.lastIndex)
                 update(project.move(i, 1))
             }
-            ToolButton(Icons.delete, "حذف المقطع", !busy && hasClip) { update(project.remove(selected)) }
+            Tool(Icons.delete, "حذف المقطع", !busy && hasClip) { update(project.remove(selected)) }
+    }
+
+    if (landscape) {
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.width(104.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                BackButton()
+                ExportButton()
+                RatioChip()
+                Spacer(Modifier.weight(1f))
+                PlayButton()
+                Text(ltr(time(positionMs)), style = MaterialTheme.typography.labelMedium)
+                Text(ltr(time(project.durationMs)), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                Spacer(Modifier.weight(1f))
+                Row { UndoRedo() }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                PreviewArea(Modifier.fillMaxWidth().weight(1f))
+                KeyControls()
+                Strip()
+                if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (panelOpen) {
+                Box(Modifier.width(240.dp).fillMaxHeight()) {
+                    Panels(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp))
+                }
+            }
+            Column(
+                Modifier.fillMaxHeight().testTag("toolbar").background(Panel).verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) { Tools() }
         }
-        if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                BackButton()
+                Text(project.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                RatioChip()
+                Spacer(Modifier.width(8.dp))
+                ExportButton()
+            }
+            PreviewArea(Modifier.fillMaxWidth().weight(1f))
+            KeyControls()
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"), Modifier.weight(1f))
+                PlayButton()
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) { UndoRedo() }
+            }
+            Strip()
+            Panels(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp))
+            Row(
+                Modifier.fillMaxWidth().testTag("toolbar").background(Panel).horizontalScroll(rememberScrollState()).padding(4.dp),
+            ) { Tools() }
+            if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
     }
 
     if (choosingQuality) {

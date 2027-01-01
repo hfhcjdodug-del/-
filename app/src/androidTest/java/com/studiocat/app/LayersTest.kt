@@ -494,6 +494,41 @@ class LayersTest {
         compose.onNodeWithText("مصطفى إيهاب علي", substring = true).assertExists()
     }
 
+    /** Turned sideways, the video takes most of the height and still shows its frame. */
+    @Test fun turningThePhoneGivesTheVideoTheScreen() {
+        val store = Store(context)
+        val created = store.create("turn-test")
+        try {
+            val dir = store.dir(created.id)
+            image(File(dir, "red.png"), Color.RED)
+            val still = Clip("r", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 3_000)
+            export(Project("p", "t", listOf(still)), dir, "video.mp4")
+            store.save(created.copy(clips = listOf(Clip("v", "video.mp4", Kind.VIDEO, 3_000, 0, 3_000))))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("turn-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.activityRule.scenario.onActivity {
+                it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            repeat(4) { settle() }
+            val shot = instrumentation.uiAutomation.takeScreenshot()
+            assertTrue("screen ${shot.width}x${shot.height}", shot.width > shot.height)
+            val box = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow
+            assertTrue("preview ${box.width}x${box.height} in ${shot.height}", box.height > shot.height * 0.6f)
+            val seen = shot.getPixel(box.center.x.toInt(), box.center.y.toInt())
+            assertTrue("frame after turning: ${name(seen)}", isRed(seen))
+            // The tools stay usable.
+            compose.onNodeWithText("تقسيم").assertIsDisplayed()
+            compose.onNodeWithContentDescription("تشغيل").assertIsDisplayed()
+        } finally {
+            compose.activityRule.scenario.onActivity {
+                it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            store.delete(created.id)
+        }
+    }
+
     @Test fun pinchingStretchesTheTimeline() {
         val store = Store(context)
         val created = store.create("pinch-test")

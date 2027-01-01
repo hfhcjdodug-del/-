@@ -76,6 +76,7 @@ fun Preview(
                         (LayoutInflater.from(it).inflate(R.layout.player, null) as PlayerView)
                             .apply { this.player = player }
                     },
+                    onRelease = { it.player = null },
                     update = { view -> view.show(project.clipAt(positionMs)?.let { (clip, t) -> clip.lookAt(t) }) },
                     modifier = Modifier.fillMaxSize(),
                 )

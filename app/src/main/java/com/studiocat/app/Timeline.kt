@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -68,9 +69,12 @@ fun Timeline(
     onMoveLayer: (String, Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
     selectedAudio: String? = null,
+    /** A shorter strip, for the phone held sideways. */
+    compact: Boolean = false,
     onAudio: (String) -> Unit = {},
     onMoveAudio: (String, Long) -> Unit = { _, _ -> },
 ) {
+    val clipHeight = if (compact) 38.dp else 56.dp
     val scroll = rememberScrollState()
     val dragged by scroll.interactionSource.collectIsDraggedAsState()
     var byUser by remember { mutableStateOf(false) }
@@ -108,7 +112,7 @@ fun Timeline(
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().testTag("timeline").background(Panel).padding(vertical = 6.dp)
+            Modifier.fillMaxWidth().testTag("timeline").background(Panel).padding(vertical = if (compact) 3.dp else 6.dp)
                 // Two fingers stretch or shrink time. Seen first, so the scrolling below stays still.
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -131,13 +135,14 @@ fun Timeline(
             Row(Modifier.horizontalScroll(scroll)) {
                 Spacer(Modifier.width(half))
                 Column(Modifier.width(length(project.durationMs))) {
-                    Row(Modifier.height(56.dp)) {
+                    Row(Modifier.height(clipHeight)) {
                         project.clips.forEachIndexed { i, clip ->
                             val startPx = project.offsetOf(i) * pxPerMs
                             ClipBlock(
                                 fileOf(clip), clip, i, i == selectedClip && selectedLayer == null, pxPerMs,
                                 // The part of this clip that is on screen, in its own pixels.
                                 visible = { (scroll.value - halfPx - startPx)..(scroll.value + halfPx - startPx) },
+                                tileHeight = clipHeight,
                                 Modifier.width(length(clip.durationMs)).fillMaxHeight().testTag("clip-$i")
                                     // Where the finger is matters, so this is not a plain click.
                                     .pointerInput(pxPerMs) {
@@ -149,7 +154,7 @@ fun Timeline(
                             )
                         }
                     }
-                    Column(Modifier.heightIn(max = 60.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max = if (compact) 30.dp else 60.dp).verticalScroll(rememberScrollState())) {
                         project.layers.forEachIndexed { i, layer ->
                             key(layer.id) { Box(
                                 Modifier.padding(start = length(layer.startMs), top = 3.dp)
@@ -231,7 +236,7 @@ fun Timeline(
             }
             Box(
                 Modifier.align(Alignment.TopCenter).width(2.dp)
-                    .height((60 + 28 * (project.layers.size + project.audios.size).coerceAtMost(2)).dp)
+                    .height(clipHeight + 4.dp + (if (compact) 29 else 28).dp * (project.layers.size + project.audios.size).coerceAtMost(if (compact) 1 else 2))
                     .background(Color.White),
             )
         }
@@ -247,10 +252,11 @@ private fun ClipBlock(
     selected: Boolean,
     pxPerMs: Float,
     visible: () -> ClosedFloatingPointRange<Float>,
+    tileHeight: Dp,
     modifier: Modifier,
 ) {
     val frames = remember(file) { mutableStateMapOf<Long, ImageBitmap>() }
-    val height = with(LocalDensity.current) { 56.dp.toPx() }
+    val height = with(LocalDensity.current) { tileHeight.toPx() }
     val aspect = frames.values.firstOrNull()?.let { it.width.toFloat() / it.height } ?: 1f
     val tile = (height * aspect).coerceAtLeast(height / 2)
     val tileMs = tile / pxPerMs

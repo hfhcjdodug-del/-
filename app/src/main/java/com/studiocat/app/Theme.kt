@@ -57,15 +57,15 @@ object Icons {
 
 /** One button of the bottom toolbar. */
 @Composable
-fun ToolButton(image: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+fun ToolButton(image: ImageVector, label: String, enabled: Boolean, compact: Boolean = false, onClick: () -> Unit) {
     Column(
         Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick).alpha(if (enabled) 1f else 0.35f)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = if (compact) 2.dp else 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Tile), contentAlignment = Alignment.Center) {
-            Icon(image, null, Modifier.size(22.dp))
+        Box(Modifier.size(if (compact) 28.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(Tile), contentAlignment = Alignment.Center) {
+            Icon(image, null, Modifier.size(if (compact) 18.dp else 22.dp))
         }
         Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
