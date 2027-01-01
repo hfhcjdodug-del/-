@@ -393,7 +393,7 @@ class LayersTest {
             compose.onNodeWithText("toolbar-test").performClick()
             compose.mainClock.autoAdvance = false
             settle()
-            repeat(3) {
+            repeat(8) {
                 compose.onNodeWithTag("toolbar").performTouchInput { swipeLeft() }
                 settle()
             }
