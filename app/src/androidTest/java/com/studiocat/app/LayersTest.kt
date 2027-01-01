@@ -256,6 +256,68 @@ class LayersTest {
         }
     }
 
+    /** The preview must follow the finger while the timeline is still being dragged. */
+    @Test fun previewFollowsTheTimelineWhileDragging() {
+        val store = Store(context)
+        val created = store.create("scrub-test")
+        try {
+            val dir = store.dir(created.id)
+            image(File(dir, "red.png"), Color.RED)
+            image(File(dir, "blue.png"), Color.BLUE)
+            val red = Clip("r", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
+            val blue = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 4_000)
+            export(Project("p", "t", listOf(red, blue)), dir, "video.mp4")
+            val video = Clip("v", "video.mp4", Kind.VIDEO, 6_000, 0, 6_000)
+            store.save(created.copy(clips = listOf(video)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("scrub-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithTag("timeline").performTouchInput {
+                down(Offset(width * 0.95f, height * 0.25f))
+                repeat(14) { moveBy(Offset(-width * 0.06f, 0f)) }
+            }
+            settle()
+            settle()
+            val at = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow.center
+            val seen = instrumentation.uiAutomation.takeScreenshot().getPixel(at.x.toInt(), at.y.toInt())
+            compose.onNodeWithTag("timeline").performTouchInput { up() }
+            assertTrue("preview while dragging: ${name(seen)}", isBlue(seen))
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    @Test fun pinchingStretchesTheTimeline() {
+        val store = Store(context)
+        val created = store.create("pinch-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            store.save(created.copy(clips = listOf(Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 3_000))))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("pinch-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            fun width() = compose.onNodeWithTag("clip-0", useUnmergedTree = true).fetchSemanticsNode().size.width
+            val before = width()
+            compose.onNodeWithTag("timeline").performTouchInput {
+                down(0, Offset(centerX - 30f, centerY))
+                down(1, Offset(centerX + 30f, centerY))
+                repeat(8) {
+                    moveBy(0, Offset(-15f, 0f))
+                    moveBy(1, Offset(15f, 0f))
+                }
+                up(0)
+                up(1)
+            }
+            settle()
+            val after = width()
+            assertTrue("width $before -> $after", after > before * 2)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
     private fun settle() = repeat(15) {
         compose.mainClock.advanceTimeBy(100)
         Thread.sleep(100)

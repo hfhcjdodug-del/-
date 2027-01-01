@@ -271,6 +271,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         Timeline(
             project, { store.media(project.id, it) }, positionMs, selected, selectedLayer,
             onScrub = { player.pause(); seekTimeline(it) },
+            // Lets the player draw frames while seeks keep arriving.
+            onScrubbing = { player.setScrubbingModeEnabled(it) },
             onClip = { i ->
                 selectLayer(null)
                 seekTimeline(project.offsetOf(i))

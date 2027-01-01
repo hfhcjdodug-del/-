@@ -79,6 +79,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
                 if (player.currentPosition > 100) player.seekTo(0)
             } else {
                 if (abs(player.currentPosition - target) > if (playing) 250 else 40) player.seekTo(target)
+                player.setScrubbingModeEnabled(!playing)
                 player.playWhenReady = playing
             }
         }

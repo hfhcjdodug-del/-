@@ -7,6 +7,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
@@ -31,11 +37,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-private const val DP_PER_SECOND = 40f
+private const val DEFAULT_DP_PER_SECOND = 40f
+private const val MIN_DP_PER_SECOND = 8f
+private const val MAX_DP_PER_SECOND = 320f
+/** Layouts cannot be much wider than this many pixels, which limits zoom on long videos. */
+private const val MAX_TIMELINE_PX = 200_000f
 
 /**
  * Clips and layers on one time axis under a fixed playhead. Dragging scrubs the video; playback
@@ -52,11 +63,19 @@ fun Timeline(
     onClip: (Int) -> Unit,
     onLayer: (String) -> Unit,
     onMoveLayer: (String, Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
 ) {
     val scroll = rememberScrollState()
     val dragged by scroll.interactionSource.collectIsDraggedAsState()
     var byUser by remember { mutableStateOf(false) }
-    val pxPerMs = with(LocalDensity.current) { DP_PER_SECOND.dp.toPx() } / 1000f
+    val density = LocalDensity.current.density
+    var zoom by remember { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
+    val longest = MAX_TIMELINE_PX / density / (project.durationMs / 1000f).coerceAtLeast(1f)
+    val dpPerSecond = zoom.coerceAtMost(longest)
+    val pxPerMs = dpPerSecond * density / 1000f
+    var pinching by remember { mutableStateOf(false) }
+    val shown by rememberUpdatedState(dpPerSecond)
+    val scrubbing by rememberUpdatedState(onScrubbing)
     val scrub by rememberUpdatedState(onScrub)
     val move by rememberUpdatedState(onMoveLayer)
     val current by rememberUpdatedState(project)
@@ -64,25 +83,55 @@ fun Timeline(
     LaunchedEffect(dragged, scroll.isScrollInProgress) {
         if (dragged) byUser = true else if (!scroll.isScrollInProgress) byUser = false
     }
-    LaunchedEffect(byUser) {
-        if (byUser) snapshotFlow { scroll.value }.collect { scrub((it / pxPerMs).toLong()) }
+    LaunchedEffect(byUser, pinching) {
+        if (byUser && !pinching) {
+            scrubbing(true)
+            try {
+                snapshotFlow { scroll.value }.collect { scrub((it / pxPerMs).toLong()) }
+            } finally {
+                scrubbing(false)
+            }
+        }
     }
-    LaunchedEffect(positionMs, byUser, scroll.maxValue) {
-        if (!byUser) scroll.scrollTo((positionMs * pxPerMs).roundToInt())
+    // Also after a zoom, so the moment under the playhead stays there.
+    LaunchedEffect(positionMs, byUser, pinching, scroll.maxValue, pxPerMs) {
+        if (!byUser || pinching) scroll.scrollTo((positionMs * pxPerMs).roundToInt())
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(Modifier.fillMaxWidth().background(Panel).padding(vertical = 6.dp)) {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().testTag("timeline").background(Panel).padding(vertical = 6.dp)
+                // Two fingers stretch or shrink time. Seen first, so the scrolling below stays still.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                pinching = true
+                                zoom = (shown * event.calculateZoom()).coerceIn(MIN_DP_PER_SECOND, MAX_DP_PER_SECOND)
+                            }
+                            if (pinching) event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                        pinching = false
+                    }
+                },
+        ) {
             val half = maxWidth / 2
-            fun length(ms: Long) = (ms / 1000f * DP_PER_SECOND).dp
+            fun length(ms: Long) = (ms / 1000f * dpPerSecond).dp
+            val halfPx = constraints.maxWidth / 2f
             Row(Modifier.horizontalScroll(scroll)) {
                 Spacer(Modifier.width(half))
                 Column(Modifier.width(length(project.durationMs))) {
                     Row(Modifier.height(56.dp)) {
                         project.clips.forEachIndexed { i, clip ->
+                            val startPx = project.offsetOf(i) * pxPerMs
                             ClipBlock(
-                                fileOf(clip), clip, i, i == selectedClip && selectedLayer == null,
-                                Modifier.width(length(clip.durationMs)).fillMaxHeight().clickable { onClip(i) },
+                                fileOf(clip), clip, i, i == selectedClip && selectedLayer == null, pxPerMs,
+                                // The part of this clip that is on screen, in its own pixels.
+                                visible = { (scroll.value - halfPx - startPx)..(scroll.value + halfPx - startPx) },
+                                Modifier.width(length(clip.durationMs)).fillMaxHeight().testTag("clip-$i")
+                                    .clickable { onClip(i) },
                             )
                         }
                     }
@@ -140,24 +189,73 @@ fun Timeline(
     }
 }
 
-/** A clip with a clear border, its length, and its thumbnail repeated across its width. */
+/** A clip with a clear border, its length, and the frames found along it. */
 @Composable
-private fun ClipBlock(file: File, clip: Clip, index: Int, selected: Boolean, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(null, file, clip.startMs) {
-        value = withContext(Dispatchers.IO) { runCatching { thumbnail(file, clip) }.getOrNull() }
+private fun ClipBlock(
+    file: File,
+    clip: Clip,
+    index: Int,
+    selected: Boolean,
+    pxPerMs: Float,
+    visible: () -> ClosedFloatingPointRange<Float>,
+    modifier: Modifier,
+) {
+    val frames = remember(file) { mutableStateMapOf<Long, ImageBitmap>() }
+    val height = with(LocalDensity.current) { 56.dp.toPx() }
+    val aspect = frames.values.firstOrNull()?.let { it.width.toFloat() / it.height } ?: 1f
+    val tile = (height * aspect).coerceAtLeast(height / 2)
+    val tileMs = tile / pxPerMs
+    val view by rememberUpdatedState(visible)
+
+    /** Source time shown by tile [n]; images look the same everywhere. */
+    fun timeOf(n: Int): Long =
+        if (clip.kind == Kind.IMAGE) 0 else (clip.startMs + (n * tileMs).toLong()) / 100 * 100
+
+    val wanted by remember(clip, tile, pxPerMs) {
+        derivedStateOf {
+            val range = view()
+            val last = (clip.durationMs * pxPerMs / tile).toInt()
+            val from = (range.start / tile).toInt().coerceAtLeast(0)
+            val to = (range.endInclusive / tile).toInt().coerceAtMost(last)
+            (from..to).map { timeOf(it) }.distinct()
+        }
     }
-    val image = remember(bitmap) { bitmap?.asImageBitmap() }
+    LaunchedEffect(file, wanted) {
+        val missing = wanted.filter { it !in frames }
+        if (missing.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching {
+                FrameReader(file, clip.kind).use { reader ->
+                    for (at in missing) {
+                        ensureActive()
+                        val bitmap = reader.frame(at) ?: continue
+                        frames[at] = bitmap.asImageBitmap()
+                    }
+                }
+            }
+        }
+        // Keep memory bounded on long or deeply zoomed clips.
+        if (frames.size > 160) frames.keys.filter { it !in wanted }.forEach { frames.remove(it) }
+    }
+
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier.padding(horizontal = 1.5.dp).clip(shape).background(Tile)
             .drawBehind {
-                val i = image ?: return@drawBehind
-                val w = (size.height * i.width / i.height).roundToInt().coerceAtLeast(1)
+                if (frames.isEmpty()) return@drawBehind
+                val range = view()
+                val times = frames.keys.toList()
+                var n = (range.start / tile).toInt().coerceAtLeast(0)
                 clipRect {
-                    var x = 0
-                    while (x < size.width) {
-                        drawImage(i, dstOffset = IntOffset(x, 0), dstSize = IntSize(w, size.height.roundToInt()))
-                        x += w
+                    while (n * tile < size.width && n * tile <= range.endInclusive) {
+                        val at = timeOf(n)
+                        // Until its own frame is decoded, a tile shows the nearest one.
+                        val image = frames[at] ?: frames[times.minBy { kotlin.math.abs(it - at) }]!!
+                        drawImage(
+                            image, dstOffset = IntOffset((n * tile).roundToInt(), 0),
+                            dstSize = IntSize(tile.roundToInt() + 1, size.height.roundToInt()),
+                        )
+                        n++
                     }
                 }
             }
@@ -172,22 +270,27 @@ private fun ClipBlock(file: File, clip: Clip, index: Int, selected: Boolean, mod
     }
 }
 
-/** Decodes small previews only, to keep memory low on long timelines. */
-private fun thumbnail(file: File, clip: Clip): Bitmap? {
-    if (clip.kind == Kind.IMAGE) {
+/** Small frames of one file, decoded one after another with a single decoder. */
+private class FrameReader(private val file: File, private val kind: Kind) : AutoCloseable {
+    private val retriever =
+        if (kind == Kind.VIDEO) MediaMetadataRetriever().apply { setDataSource(file.path) } else null
+
+    fun frame(atMs: Long): Bitmap? {
+        val r = retriever ?: return image()
+        return r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let {
+            Bitmap.createScaledBitmap(it, maxOf(1, it.width * 112 / it.height), 112, true)
+        }
+    }
+
+    private fun image(): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         var sample = 1
-        while (bounds.outHeight / (sample * 2) >= 144) sample *= 2
+        while (bounds.outHeight / (sample * 2) >= 112) sample *= 2
         return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
     }
-    val r = MediaMetadataRetriever()
-    return try {
-        r.setDataSource(file.path)
-        r.getFrameAtTime(clip.startMs * 1000)?.let {
-            Bitmap.createScaledBitmap(it, maxOf(1, it.width * 144 / it.height), 144, true)
-        }
-    } finally {
-        r.release()
+
+    override fun close() {
+        retriever?.release()
     }
 }
