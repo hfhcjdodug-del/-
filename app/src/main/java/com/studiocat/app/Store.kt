@@ -17,6 +17,10 @@ import java.util.UUID
 
 const val IMAGE_DEFAULT_MS = 3_000L
 const val IMAGE_MAX_MS = 30_000L
+/** Left free after importing, for saving and exporting. */
+private const val SPARE_BYTES = 200L * 1024 * 1024
+
+class NoSpaceException : Exception()
 
 /** Projects and their media live in app-private storage, so they survive offline and source deletion. */
 class Store(private val context: Context) {
@@ -41,7 +45,8 @@ class Store(private val context: Context) {
         p.clips.forEach {
             clips.put(
                 JSONObject().put("id", it.id).put("file", it.file).put("kind", it.kind.name)
-                    .put("source", it.sourceMs).put("start", it.startMs).put("end", it.endMs),
+                    .put("source", it.sourceMs).put("start", it.startMs).put("end", it.endMs)
+                    .put("filter", it.filter.name).put("effect", it.effect.name).put("entrance", it.entrance.name),
             )
         }
         val layers = JSONArray()
@@ -56,6 +61,7 @@ class Store(private val context: Context) {
                     .put("similarity", it.chroma.similarity.toDouble())
                     .put("smoothness", it.chroma.smoothness.toDouble())
                     .put("spill", it.chroma.spill.toDouble())
+                    .put("entrance", it.entrance.name).put("from", it.fromMs)
                     .put("path", JSONArray().also { a ->
                         it.path.forEach { k -> a.put(JSONArray().put(k.t).put(k.x.toDouble()).put(k.y.toDouble()).put(k.scale.toDouble()).put(k.rotation.toDouble())) }
                     }),
@@ -91,6 +97,8 @@ class Store(private val context: Context) {
             Clip(
                 c.getString("id"), c.getString("file"), Kind.valueOf(c.getString("kind")),
                 c.getLong("source"), c.getLong("start"), c.getLong("end"),
+                ClipFilter.valueOf(c.optString("filter", "NONE")), ClipEffect.valueOf(c.optString("effect", "NONE")),
+                Entrance.valueOf(c.optString("entrance", "NONE")),
             )
         }
         val l = json.optJSONArray("layers") ?: JSONArray()
@@ -111,6 +119,7 @@ class Store(private val context: Context) {
                         )
                     }
                 }.orEmpty(),
+                Entrance.valueOf(o.optString("entrance", "NONE")), o.optLong("from"),
             )
         }
         val m = json.optJSONArray("audios") ?: JSONArray()
@@ -129,7 +138,7 @@ class Store(private val context: Context) {
     }.getOrNull()
 
     /** Copies a picked video or image into the project. Returns null if it cannot be read. */
-    fun import(projectId: String, uri: Uri): Clip? {
+    fun import(projectId: String, uri: Uri, onProgress: (Int) -> Unit = {}): Clip? {
         val mime = context.contentResolver.getType(uri) ?: return null
         val kind = when {
             mime.startsWith("video/") -> Kind.VIDEO
@@ -139,9 +148,25 @@ class Store(private val context: Context) {
         val id = UUID.randomUUID().toString()
         val ext = mime.substringAfter('/').filter { it.isLetterOrDigit() }.take(5)
         val file = File(dir(projectId), "$id.$ext")
+        val size = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")!!.use { it.statSize }
+        }.getOrDefault(-1)
+        if (size > dir(projectId).usableSpace - SPARE_BYTES) throw NoSpaceException()
         return runCatching {
             context.contentResolver.openInputStream(uri)!!.use { input ->
-                file.outputStream().use { input.copyTo(it) }
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(1 shl 20)
+                    var done = 0L
+                    var shown = -1
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        done += n
+                        val percent = if (size > 0) (done * 100 / size).toInt().coerceAtMost(100) else 0
+                        if (percent != shown) { shown = percent; onProgress(percent) }
+                    }
+                }
             }
             if (kind == Kind.IMAGE) {
                 Clip(id, file.name, kind, IMAGE_MAX_MS, 0, IMAGE_DEFAULT_MS)
@@ -172,8 +197,8 @@ fun Store.sourceSide(project: Project): Int {
 }
 
 /** Imports a file and turns it into a layer starting at [atMs]. */
-fun Store.importLayer(projectId: String, uri: Uri, atMs: Long): Layer? {
-    val clip = import(projectId, uri) ?: return null
+fun Store.importLayer(projectId: String, uri: Uri, atMs: Long, onProgress: (Int) -> Unit = {}): Layer? {
+    val clip = import(projectId, uri, onProgress) ?: return null
     val file = media(projectId, clip)
     return runCatching {
         val (w, h) = mediaSize(file, clip.kind)

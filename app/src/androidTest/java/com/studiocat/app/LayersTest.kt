@@ -1,5 +1,7 @@
 package com.studiocat.app
 
+import org.junit.Assert.assertEquals
+import kotlin.math.abs
 import androidx.compose.ui.test.onNodeWithContentDescription
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -320,6 +322,55 @@ class LayersTest {
             settle()
             settle()
             assertTrue("after redo", store.load(created.id)!!.audios[0].startMs == moved)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    @Test fun exportAppliesClipEffectsAndEntrances() {
+        val dir = File(context.cacheDir, "fxtest").apply { mkdirs() }
+        image(File(dir, "red.png"), Color.RED)
+        val clip = Clip("a", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000, filter = ClipFilter.MONO)
+        val slide = clip.copy(id = "b", filter = ClipFilter.NONE, entrance = Entrance.FROM_RIGHT, effect = ClipEffect.BLUR)
+        val out = export(Project("p", "t", listOf(clip, slide)), dir, "fx.mp4")
+        pixel(out, 1_000, 320, 180).let {
+            assertTrue("mono: ${name(it)}", Color.red(it) in 50..110 && abs(Color.red(it) - Color.green(it)) < 25)
+        }
+        // Early in the slide the left of the frame is still empty and the right is not.
+        pixel(out, 2_100, 40, 180).let { assertTrue("left during entrance: ${name(it)}", Color.red(it) < 60) }
+        pixel(out, 2_100, 620, 180).let { assertTrue("right during entrance: ${name(it)}", isRed(it)) }
+        pixel(out, 3_500, 320, 180).let { assertTrue("after entrance: ${name(it)}", isRed(it)) }
+    }
+
+    /** The preview must colour both picture and video clips as the export does. */
+    @Test fun choosingAFilterColoursThePreview() {
+        val store = Store(context)
+        val created = store.create("fx-test")
+        try {
+            val dir = store.dir(created.id)
+            image(File(dir, "red.png"), Color.RED)
+            val still = Clip("r", "red.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
+            export(Project("p", "t", listOf(still)), dir, "video.mp4")
+            for (clip in listOf(still, Clip("v", "video.mp4", Kind.VIDEO, 2_000, 0, 2_000))) {
+                store.save(created.copy(clips = listOf(clip)))
+                compose.mainClock.autoAdvance = true
+                compose.activityRule.scenario.recreate()
+                compose.onNodeWithText("fx-test").performClick()
+                compose.mainClock.autoAdvance = false
+                settle()
+                compose.onNodeWithText("مؤثرات").performScrollTo().performClick()
+                settle()
+                compose.onNodeWithText("أبيض وأسود").performClick()
+                settle()
+                settle()
+                assertEquals(ClipFilter.MONO, store.load(created.id)!!.clips[0].filter)
+                val at = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow.center
+                val seen = instrumentation.uiAutomation.takeScreenshot().getPixel(at.x.toInt(), at.y.toInt())
+                assertTrue(
+                    "${clip.kind} preview: ${name(seen)}",
+                    Color.red(seen) in 50..110 && abs(Color.red(seen) - Color.green(seen)) < 25,
+                )
+            }
         } finally {
             store.delete(created.id)
         }

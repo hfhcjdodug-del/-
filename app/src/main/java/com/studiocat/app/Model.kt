@@ -12,6 +12,9 @@ data class Clip(
     val sourceMs: Long,
     val startMs: Long,
     val endMs: Long,
+    val filter: ClipFilter = ClipFilter.NONE,
+    val effect: ClipEffect = ClipEffect.NONE,
+    val entrance: Entrance = Entrance.NONE,
 ) {
     val durationMs: Long get() = endMs - startMs
 }
@@ -50,7 +53,25 @@ data class Layer(
     val rotation: Float = 0f,
     val chroma: Chroma = Chroma(),
     val path: List<Key> = emptyList(),
+    val entrance: Entrance = Entrance.NONE,
+    /** Where in the file the layer begins, set by splitting. */
+    val fromMs: Long = 0,
+    /** Only set on the copy that is drawn; not saved. */
+    val alpha: Float = 1f,
 ) {
+    /** The layer as drawn at [ms]: its place plus the entrance animation. */
+    fun posed(ms: Long): Layer {
+        val placed = at(ms)
+        val p = entrance.poseAt(ms - startMs, durationMs)
+        return placed.copy(
+            x = placed.x + p.dx, y = placed.y + p.dy, scale = placed.scale * p.scale,
+            rotation = placed.rotation + p.rotation, alpha = p.alpha,
+        )
+    }
+
+    /** The position in the file shown at timeline position [ms]. */
+    fun mediaMs(ms: Long): Long = ms - startMs + fromMs
+
     /** The layer as placed at timeline position [ms], moving smoothly between keyframes. */
     fun at(ms: Long): Layer {
         if (path.isEmpty()) return this
@@ -225,8 +246,50 @@ data class Project(
         val cut = c.startMs + atMs
         val list = clips.toMutableList()
         list[index] = c.copy(endMs = cut)
-        list.add(index + 1, c.copy(id = newId, startMs = cut))
+        list.add(index + 1, c.copy(id = newId, startMs = cut, entrance = Entrance.NONE))
         return copy(clips = list)
+    }
+
+    /** The clip showing at timeline position [ms], with the time into it. */
+    fun clipAt(ms: Long): Pair<Clip, Long>? {
+        var offset = 0L
+        for (c in clips) {
+            if (ms < offset + c.durationMs) return c to (ms - offset).coerceAtLeast(0)
+            offset += c.durationMs
+        }
+        return clips.lastOrNull()?.let { it to it.durationMs }
+    }
+
+    /** Cuts a layer in two at timeline position [atMs]. Returns this if a half would be too short. */
+    fun splitLayer(id: String, atMs: Long, newId: String): Project {
+        val l = layer(id) ?: return this
+        val cut = atMs - l.startMs
+        if (cut < MIN_CLIP_MS || l.durationMs - cut < MIN_CLIP_MS) return this
+        var before = l.path
+        var after = l.path
+        if (l.path.isNotEmpty()) {
+            // Both halves keep the position seen at the cut.
+            val seen = l.at(atMs)
+            fun key(t: Long) = Key(t, seen.x, seen.y, seen.scale, seen.rotation)
+            before = l.path.filter { it.t < cut } + key(cut)
+            after = listOf(key(0)) + l.path.filter { it.t > cut }.map { it.copy(t = it.t - cut) }
+        }
+        val first = l.copy(durationMs = cut, path = before)
+        val second = l.copy(
+            id = newId, startMs = atMs, durationMs = l.durationMs - cut, path = after,
+            entrance = Entrance.NONE, fromMs = if (l.kind == Kind.IMAGE) 0 else l.fromMs + cut,
+        )
+        return copy(layers = layers.flatMap { if (it.id == id) listOf(first, second) else listOf(it) })
+    }
+
+    /** Cuts a song in two at timeline position [atMs]. */
+    fun splitAudio(id: String, atMs: Long, newId: String): Project {
+        val a = audios.firstOrNull { it.id == id } ?: return this
+        val cut = atMs - a.startMs
+        if (cut < MIN_CLIP_MS || a.durationMs - cut < MIN_CLIP_MS) return this
+        val first = a.copy(toMs = a.fromMs + cut, fadeOutMs = 0)
+        val second = a.copy(id = newId, startMs = atMs, fromMs = a.fromMs + cut, fadeInMs = 0)
+        return copy(audios = audios.flatMap { if (it.id == id) listOf(first, second) else listOf(it) })
     }
 
     fun trim(index: Int, startMs: Long, endMs: Long): Project {

@@ -23,7 +23,7 @@ void main() {
 private const val FRAGMENT = """
 precision mediump float;
 uniform SAMPLER uTex;
-uniform float uKeyOn, uSimilarity, uSmoothness, uSpill;
+uniform float uKeyOn, uSimilarity, uSmoothness, uSpill, uAlpha;
 uniform vec3 uKey;
 varying vec2 vUv;
 vec2 cbcr(vec3 c) {
@@ -47,7 +47,49 @@ void main() {
         float s = (1.0 - smoothstep(uSimilarity, uSimilarity + uSpill + 0.001, d)) * step(0.001, uSpill);
         rgb = mix(rgb, vec3(dot(rgb, vec3(0.299, 0.587, 0.114))), s);
     }
-    gl_FragColor = vec4(rgb * alpha, alpha);
+    gl_FragColor = vec4(rgb * alpha, alpha) * uAlpha;
+}
+"""
+
+/** The clip under the layers: moved, coloured and blurred. Coordinates are canvas pixels from the top left. */
+private const val FRAME = """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D uTex;
+uniform vec2 uSize, uOffset;
+uniform float uScale, uAngle, uAlpha, uBlur;
+uniform mat3 uColor;
+varying vec2 vUv;
+vec3 at(vec2 p) {
+    vec2 uv = p / uSize;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
+    return texture2D(uTex, vec2(uv.x, 1.0 - uv.y)).rgb;
+}
+void main() {
+    vec2 q = vec2(vUv.x, 1.0 - vUv.y) * uSize - uSize * 0.5 - uOffset;
+    float c = cos(uAngle);
+    float s = sin(uAngle);
+    vec2 p = vec2(c * q.x + s * q.y, c * q.y - s * q.x) / uScale + uSize * 0.5;
+    vec3 rgb;
+    if (uBlur > 0.0) {
+        vec3 sum = vec3(0.0);
+        float total = 0.0;
+        for (int i = -4; i <= 4; i++) {
+            for (int j = -4; j <= 4; j++) {
+                vec2 o = vec2(float(i), float(j)) * 0.5;
+                float w = exp(-dot(o, o) * 0.5);
+                sum += at(clamp(p + o * uBlur / uScale, vec2(0.5), uSize - 0.5)) * w;
+                total += w;
+            }
+        }
+        rgb = p.x < 0.0 || p.y < 0.0 || p.x > uSize.x || p.y > uSize.y ? vec3(0.0) : sum / total;
+    } else {
+        rgb = at(p);
+    }
+    gl_FragColor = vec4(clamp(uColor * rgb, 0.0, 1.0) * uAlpha, 1.0);
 }
 """
 
@@ -98,16 +140,19 @@ class Painter {
         VERTEX,
         "#extension GL_OES_EGL_image_external : require\n" + FRAGMENT.replace("SAMPLER", "samplerExternalOES"),
     )
+    private val frame by lazy { program(VERTEX, FRAME) }
+    private var framed = false
     // Top left, top right, bottom left, bottom right.
     private val uv = floats(floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f))
 
-    private fun quad(p: Int, target: Int, texture: Int, pos: FloatArray, matrix: FloatArray, chroma: Chroma?) {
+    private fun quad(p: Int, target: Int, texture: Int, pos: FloatArray, matrix: FloatArray, chroma: Chroma?, alpha: Float = 1f) {
         GLES20.glUseProgram(p)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(target, texture)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTex"), 0)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(p, "uTexMatrix"), 1, false, matrix, 0)
         fun f(name: String, v: Float) = GLES20.glUniform1f(GLES20.glGetUniformLocation(p, name), v)
+        f("uAlpha", alpha)
         f("uKeyOn", if (chroma?.enabled == true) 1f else 0f)
         if (chroma != null) {
             f("uSimilarity", chroma.similarity)
@@ -118,6 +163,10 @@ class Painter {
                 Color.red(chroma.color) / 255f, Color.green(chroma.color) / 255f, Color.blue(chroma.color) / 255f,
             )
         }
+        corners(p, pos)
+    }
+
+    private fun corners(p: Int, pos: FloatArray) {
         val aPos = GLES20.glGetAttribLocation(p, "aPos")
         val aUv = GLES20.glGetAttribLocation(p, "aUv")
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
@@ -137,6 +186,30 @@ class Painter {
         quad(image, GLES20.GL_TEXTURE_2D, texture, floatArrayOf(-1f, 1f, 1f, 1f, -1f, -1f, 1f, -1f), IDENTITY, null)
     }
 
+    /** Copies the clip's frame with its effects applied. */
+    fun background(texture: Int, look: Look, width: Int, height: Int) {
+        if (look.plain) return background(texture)
+        framed = true
+        val p = frame
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(p)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        fun at(name: String) = GLES20.glGetUniformLocation(p, name)
+        GLES20.glUniform1i(at("uTex"), 0)
+        GLES20.glUniformMatrix4fv(at("uTexMatrix"), 1, false, IDENTITY, 0)
+        GLES20.glUniform2f(at("uSize"), width.toFloat(), height.toFloat())
+        GLES20.glUniform2f(at("uOffset"), look.pose.dx * width, look.pose.dy * height)
+        GLES20.glUniform1f(at("uScale"), look.pose.scale)
+        GLES20.glUniform1f(at("uAngle"), Math.toRadians(look.pose.rotation.toDouble()).toFloat())
+        GLES20.glUniform1f(at("uAlpha"), look.pose.alpha)
+        GLES20.glUniform1f(at("uBlur"), look.blur * height)
+        val m = look.filter.matrix()
+        // Column major for GL.
+        GLES20.glUniformMatrix3fv(at("uColor"), 1, false, FloatArray(9) { m[it % 3 * 5 + it / 3] }, 0)
+        corners(p, floatArrayOf(-1f, 1f, 1f, 1f, -1f, -1f, 1f, -1f))
+    }
+
     fun layer(layer: Layer, canvasW: Int, canvasH: Int, texture: Int, matrix: FloatArray) {
         val c = layer.corners(canvasW, canvasH)
         val pos = FloatArray(8) { if (it % 2 == 0) c[it] / canvasW * 2 - 1 else 1 - c[it] / canvasH * 2 }
@@ -146,7 +219,7 @@ class Painter {
         quad(
             if (isVideo) video else image,
             if (isVideo) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D,
-            texture, pos, matrix, layer.chroma,
+            texture, pos, matrix, layer.chroma, layer.alpha,
         )
         GLES20.glDisable(GLES20.GL_BLEND)
     }
@@ -154,6 +227,7 @@ class Painter {
     fun release() {
         GLES20.glDeleteProgram(image)
         GLES20.glDeleteProgram(video)
+        if (framed) GLES20.glDeleteProgram(frame)
     }
 }
 

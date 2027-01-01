@@ -89,10 +89,10 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         layers.filter { it.kind == Kind.VIDEO }.forEach { layer ->
             val player = players[layer.id] ?: run { create(layer); return@forEach }
             val active = layer.visibleAt(positionMs)
-            val target = (positionMs - layer.startMs).coerceIn(0, layer.sourceMs)
+            val target = layer.mediaMs(positionMs).coerceIn(layer.fromMs, layer.sourceMs)
             if (!active) {
                 player.pause()
-                if (player.currentPosition > 100) player.seekTo(0)
+                if (abs(player.currentPosition - layer.fromMs) > 100) player.seekTo(layer.fromMs)
             } else {
                 if (abs(player.currentPosition - target) > if (playing) 250 else 40) player.seekTo(target)
                 player.setScrubbingModeEnabled(!playing)
@@ -120,7 +120,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
 
     /** Hands the newest state to the GL thread; stale states that were not drawn yet are dropped. */
     private fun paint(at: Long) {
-        val now = layers.filter { it.visibleAt(at) }.map { it.at(at) }
+        val now = layers.filter { it.visibleAt(at) }.map { it.posed(at) }
         val files = now.filter { it.kind != Kind.VIDEO }.associate { it.id to fileOf(it) }
         if (latest.getAndSet(Scene(now, files, at)) == null) gl.post(::apply)
     }
@@ -161,7 +161,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
                 }.getOrNull()?.also { sources[layer.id] = it } ?: return@forEach
                 val svga = source.svga!!
                 val side = SvgaFrames.previewSide(layer.drawnSide(width_, height_))
-                svga.request(svga.frameAt(scene.at - layer.startMs), side) { bitmap, frame ->
+                svga.request(svga.frameAt(layer.mediaMs(scene.at)), side) { bitmap, frame ->
                     val now = frame to bitmap.width
                     if (source.shown != now) {
                         source.image!!.upload(bitmap)

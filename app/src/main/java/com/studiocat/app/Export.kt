@@ -21,8 +21,10 @@ import java.io.File
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
-/** Draws the layers over every exported frame. */
-class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) -> File) : GlEffect {
+/** Applies each clip's effects and draws the layers over every exported frame. */
+class LayersEffect(private val project: Project, private val fileOf: (Layer) -> File) : GlEffect {
+    private val layers = project.layers
+
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
         object : BaseGlShaderProgram(useHdr, 1) {
             private var painter: Painter? = null
@@ -39,10 +41,10 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
                     val p = painter ?: Painter().also { painter = it }
                     val ms = presentationTimeUs / 1000
                     // Decode first: it must not disturb the draw calls below.
-                    val frames = layers.filter { it.visibleAt(ms) }.map { it.at(ms) }.map { layer ->
+                    val frames = layers.filter { it.visibleAt(ms) }.map { it.posed(ms) }.map { layer ->
                         if (layer.kind == Kind.SVGA) {
                             val svga = animations.getOrPut(layer.id) { SvgaExport(SvgaMovie.load(fileOf(layer))) }
-                            svga.show(ms - layer.startMs, layer.drawnSide(size.width, size.height))
+                            svga.show(layer.mediaMs(ms), layer.drawnSide(size.width, size.height))
                             Triple(layer, svga.texture.id, FLIP)
                         } else if (layer.kind == Kind.IMAGE) {
                             val tex = images.getOrPut(layer.id) {
@@ -52,11 +54,12 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
                             Triple(layer, tex, FLIP)
                         } else {
                             val video = videos.getOrPut(layer.id) { VideoFrames(fileOf(layer)) }
-                            video.advanceTo((ms - layer.startMs) * 1000)
+                            video.advanceTo(layer.mediaMs(ms) * 1000)
                             Triple(layer, video.texture, video.matrix)
                         }
                     }
-                    p.background(inputTexId)
+                    val look = project.clipAt(ms)?.let { (clip, t) -> clip.lookAt(t) }
+                    if (look == null) p.background(inputTexId) else p.background(inputTexId, look, size.width, size.height)
                     frames.forEach { (layer, tex, matrix) -> p.layer(layer, size.width, size.height, tex, matrix) }
                 } catch (e: Exception) {
                     throw VideoFrameProcessingException(e, presentationTimeUs)
@@ -119,6 +122,12 @@ private class VideoFrames(file: File) {
             }
             // A frame from the future stays pending; before any frame is shown, take the first.
             if (nextUs > targetUs && shown) return
+            // Frames long before a split layer's start are only decoded, not drawn.
+            if (nextUs < targetUs - 500_000 && !outputDone) {
+                decoder.releaseOutputBuffer(next, false)
+                next = -1
+                continue
+            }
             render()
         }
     }

@@ -92,4 +92,30 @@ class ProjectTest {
         h.commit(project.copy(name = "b"))
         assertEquals(false, h.canRedo)
     }
+
+    @Test fun splittingALayerAndASong() {
+        val layer = Layer("l", "f", Kind.VIDEO, 10, 10, 10_000, 1_000, 4_000, entrance = Entrance.FADE,
+            path = listOf(Key(0, 0f, 0f, 1f, 0f), Key(4_000, 1f, 1f, 1f, 0f)))
+        val song = AudioTrack("m", "m", "s", 10_000, 500, fadeInMs = 100, fadeOutMs = 200)
+        val p = project.copy(layers = listOf(layer), audios = listOf(song))
+        val (a, b) = p.splitLayer("l", 2_000, "n").layers
+        assertEquals(1_000L, a.durationMs)
+        assertEquals(2_000L, b.startMs)
+        assertEquals(1_000L, b.fromMs)
+        assertEquals(Entrance.NONE, b.entrance)
+        // Nothing jumps at the cut, and the end is where it was.
+        assertEquals(0.25f, b.at(2_000).x, 0.001f)
+        assertEquals(1f, b.at(5_000).x, 0.001f)
+        val (c, d) = p.splitAudio("m", 1_500, "n").audios
+        assertEquals(1_000L, c.toMs)
+        assertEquals(1_000L, d.fromMs)
+        assertEquals(0L, c.fadeOutMs)
+        assertEquals(p, p.splitLayer("l", 1_000, "n"))
+    }
+
+    @Test fun entrancesEndAtRest() {
+        Entrance.entries.forEach { assertEquals(Pose(), it.poseAt(ENTRANCE_MS, 5_000)) }
+        assertEquals(1f, Entrance.FROM_RIGHT.poseAt(0, 5_000).dx, 0.001f)
+        assertEquals(0f, Entrance.FADE.poseAt(0, 5_000).alpha, 0.001f)
+    }
 }

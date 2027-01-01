@@ -4,6 +4,7 @@ package com.studiocat.app
 
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -34,6 +35,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+private const val NO_SPACE = "ماكو مساحة كافية بالتلفون لهذا المقطع"
+
 @Composable
 fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -50,6 +53,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var progress by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var trimming by remember { mutableStateOf(false) }
+    var styling by remember { mutableStateOf(false) }
+    var importPercent by remember { mutableStateOf<Int?>(null) }
     var choosingQuality by remember { mutableStateOf(false) }
     var savedSize by remember { mutableStateOf("") }
     var selectedAudio by remember { mutableStateOf<String?>(null) }
@@ -114,25 +119,45 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         importing = true
         scope.launch {
-            val clips = withContext(Dispatchers.IO) { uris.mapNotNull { store.import(project.id, it) } }
+            var full = false
+            val clips = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    try {
+                        store.import(project.id, uri) { importPercent = it }
+                    } catch (e: NoSpaceException) {
+                        full = true
+                        null
+                    }
+                }
+            }
             update(project.copy(clips = project.clips + clips))
             val failed = uris.size - clips.size
-            if (failed > 0) message = "تعذر استيراد $failed ملف"
+            if (failed > 0) message = if (full) NO_SPACE else "تعذر استيراد $failed ملف"
+            importPercent = null
             importing = false
         }
     }
 
-    val layerPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val layerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         importing = true
         val at = positionMs.coerceIn(0, maxOf(0, project.durationMs - MIN_CLIP_MS))
         scope.launch {
-            val layer = withContext(Dispatchers.IO) { store.importLayer(project.id, uri, at) }
-            if (layer == null) message = "تعذر استيراد الملف" else {
+            var full = false
+            val layer = withContext(Dispatchers.IO) {
+                try {
+                    store.importLayer(project.id, uri, at) { importPercent = it }
+                } catch (e: NoSpaceException) {
+                    full = true
+                    null
+                }
+            }
+            importPercent = null
+            if (layer == null) message = if (full) NO_SPACE else "تعذر استيراد الملف" else {
                 project = project.copy(layers = project.layers + layer)
                 selectedLayer = layer.id
             }
@@ -375,6 +400,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             ) {
                 AudioPanel(project, selectedAudio, positionMs, busy) { update(it) }
             }
+        } else if (styling && hasClip) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+            ) {
+                ClipFxPanel(project, selected, busy) { update(it) }
+            }
         } else if (trimming && hasClip) {
             val clip = project.clips[selected]
             var range by remember(clip) { mutableStateOf(clip.startMs.toFloat()..clip.endMs.toFloat()) }
@@ -394,10 +426,10 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         Row(
             Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState()).padding(4.dp),
         ) {
-            ToolButton(Icons.add, "استيراد", !busy) { picker.launch(arrayOf("video/*", "image/*")) }
+            ToolButton(Icons.add, "استيراد", !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
             ToolButton(Icons.layers, "تركيب", !busy && project.clips.isNotEmpty()) {
                 selectLayer(null)
-                layerPicker.launch(arrayOf("video/*", "image/*"))
+                layerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
             ToolButton(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
                 selectLayer(null)
@@ -410,12 +442,28 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             ToolButton(Icons.mute, if (project.videoVolume > 0f) "كتم الفيديو" else "صوت الفيديو", !busy && project.clips.isNotEmpty()) {
                 update(project.copy(videoVolume = if (project.videoVolume > 0f) 0f else 1f))
             }
-            ToolButton(Icons.split, "تقسيم", !busy && hasClip) {
+            val song = selectedAudio?.takeIf { id -> project.audios.any { it.id == id } }
+            ToolButton(Icons.split, "تقسيم", !busy && (hasClip || trackedLayer != null || song != null)) {
+                player.pause()
+                val newId = UUID.randomUUID().toString()
+                val layerId = selectedLayer
                 val i = player.currentMediaItemIndex
-                val next = project.split(i, player.currentPosition, UUID.randomUUID().toString())
-                if (next == project) message = "ضع المؤشر داخل المقطع للتقسيم" else { selected = i; update(next) }
+                val next = when {
+                    layerId != null -> project.splitLayer(layerId, now(), newId)
+                    song != null -> project.splitAudio(song, now(), newId)
+                    else -> project.split(i, player.currentPosition, newId)
+                }
+                if (next == project) message = "ضع المؤشر داخل ما تريد تقسيمه" else {
+                    if (layerId == null && song == null) selected = i
+                    update(next)
+                }
             }
-            ToolButton(Icons.trim, "قص", !busy && hasClip) { selectLayer(null); trimming = !trimming }
+            ToolButton(Icons.effects, "مؤثرات", !busy && hasClip) {
+                selectLayer(null)
+                trimming = false
+                styling = !styling
+            }
+            ToolButton(Icons.trim, "قص", !busy && hasClip) { selectLayer(null); styling = false; trimming = !trimming }
             ToolButton(Icons.earlier, "تقديم", !busy && selected > 0) {
                 val i = selected
                 selected = (i - 1).coerceAtLeast(0)
@@ -427,6 +475,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 update(project.move(i, 1))
             }
             ToolButton(Icons.delete, "حذف المقطع", !busy && hasClip) { update(project.remove(selected)) }
+        }
+        importPercent?.let {
+            Text("جاري الإضافة… " + ltr("$it%"), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
         }
         if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
     }

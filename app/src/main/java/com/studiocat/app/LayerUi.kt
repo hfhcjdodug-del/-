@@ -3,6 +3,14 @@
 package com.studiocat.app
 
 import android.graphics.Bitmap
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
+import android.view.LayoutInflater
+import android.view.View
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,9 +64,17 @@ fun Preview(
     val editing by rememberUpdatedState(onEditStart)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            Box(Modifier.aspectRatio(project.ratio.width.toFloat() / project.ratio.height).background(Color.Black)) {
+            Box(
+                Modifier.aspectRatio(project.ratio.width.toFloat() / project.ratio.height)
+                    .clipToBounds().background(Color.Black),
+            ) {
+                // A TextureView player (set in XML), so that it can be moved and coloured like the export.
                 AndroidView(
-                    factory = { PlayerView(it).apply { this.player = player; useController = false } },
+                    factory = {
+                        (LayoutInflater.from(it).inflate(R.layout.player, null) as PlayerView)
+                            .apply { this.player = player }
+                    },
+                    update = { view -> view.show(project.clipAt(positionMs)?.let { (clip, t) -> clip.lookAt(t) }) },
                     modifier = Modifier.fillMaxSize(),
                 )
                 AndroidView(
@@ -102,7 +118,7 @@ fun Preview(
  */
 @Composable
 private fun Eyedropper(layer: Layer, file: File, positionMs: Long, onChange: (Layer) -> Unit, onDone: () -> Unit) {
-    val atMs = (positionMs - layer.startMs).coerceIn(0, layer.sourceMs)
+    val atMs = layer.mediaMs(positionMs).coerceIn(layer.fromMs, maxOf(layer.fromMs, layer.sourceMs))
     val frame by produceState<Bitmap?>(null, layer.id, atMs) {
         value = withContext(Dispatchers.IO) { runCatching { layerFrame(file, layer.kind, atMs) }.getOrNull() }
     }
@@ -120,7 +136,7 @@ private fun Eyedropper(layer: Layer, file: File, positionMs: Long, onChange: (La
                 var picked = false
                 while (true) {
                     finger = change1.position
-                    val uv = current.at(current.startMs + atMsNow).uvAt(size.width, size.height, change1.position.x, change1.position.y)
+                    val uv = current.at(current.startMs + atMsNow - current.fromMs).uvAt(size.width, size.height, change1.position.x, change1.position.y)
                     val color = uv?.let { sample(bitmap, it.first, it.second) }
                     if (color != null) {
                         picked = true
@@ -164,6 +180,65 @@ private fun sample(bitmap: Bitmap, u: Float, v: Float): Int? {
     return if (n == 0) null else android.graphics.Color.rgb(r / n, g / n, b / n)
 }
 
+/** The preview's version of the export shader's clip effects. */
+private fun PlayerView.show(look: Look?) {
+    val pose = look?.pose ?: Pose()
+    translationX = pose.dx * width
+    translationY = pose.dy * height
+    scaleX = pose.scale
+    scaleY = pose.scale
+    rotation = pose.rotation
+    alpha = pose.alpha
+    val filter = look?.filter ?: ClipFilter.NONE
+    if (tag != filter) {
+        tag = filter
+        if (filter == ClipFilter.NONE) setLayerType(View.LAYER_TYPE_NONE, null) else setLayerType(
+            View.LAYER_TYPE_HARDWARE,
+            Paint().apply { colorFilter = ColorMatrixColorFilter(filter.matrix()) },
+        )
+    }
+    if (Build.VERSION.SDK_INT >= 31) {
+        val sigma = (look?.blur ?: 0f) * height
+        setRenderEffect(
+            if (sigma <= 0.5f) null else ((sigma - 0.5f) / 0.57735f).let { RenderEffect.createBlurEffect(it, it, Shader.TileMode.CLAMP) },
+        )
+    }
+}
+
+/** A labelled row of choices. */
+@Composable
+fun <T> Chips(title: String, options: List<T>, chosen: T, label: (T) -> String, busy: Boolean, onChoose: (T) -> Unit) {
+    Text(title, style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { option ->
+            FilterChip(
+                selected = option == chosen, onClick = { onChoose(option) }, enabled = !busy,
+                label = { Text(label(option)) },
+            )
+        }
+    }
+}
+
+@Composable
+fun ClipFxPanel(project: Project, index: Int, busy: Boolean, onChange: (Project) -> Unit) {
+    val clip = project.clips.getOrNull(index) ?: return
+    fun set(c: Clip) = onChange(project.copy(clips = project.clips.toMutableList().also { it[index] = c }))
+    Text("مؤثرات المقطع ${index + 1}")
+    Chips("دخولية", Entrance.entries, clip.entrance, { it.label }, busy) { set(clip.copy(entrance = it)) }
+    Chips("فلتر", ClipFilter.entries, clip.filter, { it.label }, busy) { set(clip.copy(filter = it)) }
+    Chips("تأثير", ClipEffect.entries, clip.effect, { it.label }, busy) { set(clip.copy(effect = it)) }
+    TextButton(
+        onClick = {
+            onChange(
+                project.copy(
+                    clips = project.clips.map { it.copy(entrance = clip.entrance, filter = clip.filter, effect = clip.effect) },
+                ),
+            )
+        },
+        enabled = !busy && project.clips.size > 1,
+    ) { Text("طبّق على كل المقاطع") }
+}
+
 private val KEY_COLORS = listOf(0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF, 0xFF000000).map { it.toInt() }
 
 @Composable
@@ -188,7 +263,7 @@ fun LayerPanel(
         TextButton(onClick = { set(layer.copy(startMs = positionMs)) }, enabled = !busy) { Text("ابدأ هنا") }
         TextButton(
             onClick = {
-                val max = if (layer.kind == Kind.VIDEO) layer.sourceMs else Long.MAX_VALUE
+                val max = if (layer.kind == Kind.VIDEO) layer.sourceMs - layer.fromMs else Long.MAX_VALUE
                 set(layer.copy(durationMs = (positionMs - layer.startMs).coerceIn(MIN_CLIP_MS, max)))
             },
             enabled = !busy && positionMs > layer.startMs,
@@ -199,6 +274,8 @@ fun LayerPanel(
             enabled = !busy,
         ) { Text("حذف الطبقة") }
     }
+
+    Chips("دخولية", Entrance.entries, layer.entrance, { it.label }, busy) { set(layer.copy(entrance = it)) }
 
     Text(
         if (layer.path.isEmpty()) "للتتبع: اضغط ◇+ ، حط الطبقة فوق الهدف، قدّم الفيديو شوية، ثم حرّكها."
