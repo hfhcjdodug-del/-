@@ -103,12 +103,17 @@ class LayersTest {
             store.save(created.copy(clips = listOf(clip), layers = listOf(layer)))
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText("preview-test").performClick()
+            // The editor polls the player forever, so drive the Compose clock by hand.
+            compose.mainClock.autoAdvance = false
 
             var red = 0
             var blue = 0
             var green = 0
             for (attempt in 1..20) {
-                Thread.sleep(1_000)
+                repeat(10) {
+                    compose.mainClock.advanceTimeBy(100)
+                    Thread.sleep(100)
+                }
                 val shot = instrumentation.uiAutomation.takeScreenshot()
                 red = 0
                 blue = 0

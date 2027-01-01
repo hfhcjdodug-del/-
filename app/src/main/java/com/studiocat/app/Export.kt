@@ -106,7 +106,7 @@ private class VideoFrames(file: File) {
             if (next < 0) {
                 if (outputDone) break
                 if (!decodeNext()) {
-                    check(++idle < 500) { "video layer decoder stalled" }
+                    check(++idle < 800) { "video layer decoder stalled: inputDone=$inputDone shown=$shown held=$held at=$heldUs target=$targetUs" }
                     continue
                 }
                 idle = 0
@@ -149,9 +149,10 @@ private class VideoFrames(file: File) {
         val out = decoder.dequeueOutputBuffer(info, 10_000)
         if (out < 0) return false
         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
-        if (info.size == 0) {
+        // Some decoders report size 0 for every surface frame, so only an empty end marker is skipped.
+        if (info.size == 0 && outputDone) {
             decoder.releaseOutputBuffer(out, false)
-            return outputDone
+            return true
         }
         if (firstUs == Long.MIN_VALUE) firstUs = info.presentationTimeUs
         next = out
