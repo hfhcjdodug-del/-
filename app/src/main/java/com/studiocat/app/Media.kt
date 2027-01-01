@@ -72,6 +72,8 @@ fun composition(
             .setEffects(Effects(listOf(GainProcessor { track.gainAt(it, length) }), emptyList()))
             .build()
         val song = EditedMediaItemSequence.Builder()
+        // Required for a sequence that opens with a gap.
+        song.experimentalSetForceAudioTrack(true)
         if (track.startMs > 0) song.addGap(track.startMs * 1000)
         song.addItem(item).build()
     }
