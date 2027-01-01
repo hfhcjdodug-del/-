@@ -1,0 +1,94 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package com.studiocat.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import java.io.File
+
+fun mediaItem(file: File, clip: Clip): MediaItem {
+    val b = MediaItem.Builder().setUri(Uri.fromFile(file))
+    if (clip.kind == Kind.IMAGE) {
+        b.setImageDurationMs(clip.durationMs)
+    } else {
+        b.setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(clip.startMs)
+                .setEndPositionMs(clip.endMs)
+                .build(),
+        )
+    }
+    return b.build()
+}
+
+fun composition(project: Project, fileOf: (Clip) -> File, width: Int, height: Int): Composition {
+    val frame = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+    val items = project.clips.map { clip ->
+        val b = EditedMediaItem.Builder(mediaItem(fileOf(clip), clip))
+            .setEffects(Effects(emptyList(), listOf(frame)))
+        if (clip.kind == Kind.IMAGE) b.setDurationUs(clip.durationMs * 1000).setFrameRate(30)
+        b.build()
+    }
+    val sequence = EditedMediaItemSequence.Builder(items).build()
+    // Images and muted videos have no audio track, so force one to keep mixed timelines valid.
+    return Composition.Builder(listOf(sequence)).experimentalSetForceAudioTrack(true).build()
+}
+
+/** Must be called on the main thread. */
+fun export(
+    context: Context,
+    composition: Composition,
+    out: File,
+    onDone: (ExportException?) -> Unit,
+): Transformer {
+    val transformer = Transformer.Builder(context)
+        .setVideoMimeType(MimeTypes.VIDEO_H264)
+        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+        .addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) = onDone(null)
+            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) =
+                onDone(exportException)
+        })
+        .build()
+    transformer.start(composition, out.path)
+    return transformer
+}
+
+/** Publishes the finished MP4 to the gallery (Movies/StudioCat). Returns a user-facing location. */
+fun saveToGallery(context: Context, file: File): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        val dest = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), file.name)
+        file.copyTo(dest, overwrite = true)
+        return dest.path
+    }
+    val values = ContentValues().apply {
+        put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/StudioCat")
+        put(MediaStore.Video.Media.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)!!
+    try {
+        resolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+    } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+    }
+    return "Movies/StudioCat/${file.name}"
+}
