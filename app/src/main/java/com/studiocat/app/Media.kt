@@ -80,7 +80,7 @@ fun composition(
     val builder = Composition.Builder(listOf(sequence) + songs).experimentalSetForceAudioTrack(true)
     // Composition level effects see timeline timestamps, which is what layers are placed by.
     val styled = project.clips.any {
-        it.filter != ClipFilter.NONE || it.effect != ClipEffect.NONE || it.entrance != Entrance.NONE
+        it.zoom != 1f || it.filter != ClipFilter.NONE || it.effect != ClipEffect.NONE || it.entrance != Entrance.NONE
     }
     if (project.layers.isNotEmpty() || styled) {
         val overlay = LayersEffect(project, layerFileOf)

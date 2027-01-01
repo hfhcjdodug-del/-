@@ -71,6 +71,8 @@ fun Clip.lookAt(t: Long): Look {
         )
         else -> Pose()
     }
-    val pose = enter.copy(dx = enter.dx + move.dx, dy = enter.dy + move.dy, scale = enter.scale * move.scale)
+    val pose = enter.copy(
+        dx = enter.dx + move.dx + panX, dy = enter.dy + move.dy + panY, scale = enter.scale * move.scale * zoom,
+    )
     return Look(pose, filter, if (effect == ClipEffect.BLUR) 0.008f else 0f)
 }

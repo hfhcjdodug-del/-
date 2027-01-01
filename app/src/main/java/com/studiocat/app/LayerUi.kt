@@ -56,7 +56,9 @@ fun Preview(
     modifier: Modifier,
     onEditStart: () -> Unit = {},
     now: () -> Long = { positionMs },
+    onZoom: (Int, Clip) -> Unit = { _, _ -> },
 ) {
+    val zoomClip by rememberUpdatedState(onZoom)
     val current by rememberUpdatedState(project)
     val selected by rememberUpdatedState(selectedId)
     val change by rememberUpdatedState(onTransform)
@@ -88,8 +90,19 @@ fun Preview(
                 } else {
                     Box(
                         Modifier.fillMaxSize().testTag("preview").pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, rotation ->
-                                val l = current.layer(selected) ?: return@detectTransformGestures
+                            detectTransformGestures { centroid, pan, zoom, rotation ->
+                                val l = current.layer(selected)
+                                if (l == null) {
+                                    // No layer chosen: the fingers zoom into the clip itself.
+                                    val shown = current.clipAt(clock())?.first ?: return@detectTransformGestures
+                                    val i = current.clips.indexOfFirst { it.id == shown.id }
+                                    val next = shown.zoomed(
+                                        zoom, centroid.x / size.width - 0.5f, centroid.y / size.height - 0.5f,
+                                        pan.x / size.width, pan.y / size.height,
+                                    )
+                                    if (next != shown) { editing(); zoomClip(i, next) }
+                                    return@detectTransformGestures
+                                }
                                 editing()
                                 val at = clock()
                                 if (!l.visibleAt(at)) return@detectTransformGestures
@@ -105,6 +118,20 @@ fun Preview(
                                 )
                             }
                         },
+                    )
+                }
+                val zoomed = if (selectedId == null) project.clipAt(positionMs)?.first?.takeIf { it.zoom > 1.01f } else null
+                if (zoomed != null) {
+                    AssistChip(
+                        onClick = {
+                            zoomClip(
+                                project.clips.indexOfFirst { it.id == zoomed.id },
+                                zoomed.copy(zoom = 1f, panX = 0f, panY = 0f),
+                            )
+                        },
+                        label = { Text("إلغاء التقريب " + ltr("%.1f×".format(java.util.Locale.US, zoomed.zoom))) },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xAA000000), labelColor = Color.White),
                     )
                 }
             }

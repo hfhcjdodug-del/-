@@ -118,4 +118,14 @@ class ProjectTest {
         assertEquals(1f, Entrance.FROM_RIGHT.poseAt(0, 5_000).dx, 0.001f)
         assertEquals(0f, Entrance.FADE.poseAt(0, 5_000).alpha, 0.001f)
     }
+
+    @Test fun pinchingZoomsTowardsTheFingersAndStaysCovered() {
+        val clip = Clip("a", "a", Kind.IMAGE, 1_000, 0, 1_000)
+        // Pinching at the right edge keeps that edge under the fingers.
+        val z = clip.zoomed(2f, 0.5f, 0f, 0f, 0f)
+        assertEquals(2f, z.zoom, 0.001f)
+        assertEquals(-0.5f, z.panX, 0.001f)
+        assertEquals(0.5f, z.zoomed(1f, 0f, 0f, 9f, 0f).panX, 0.001f)
+        assertEquals(clip, z.zoomed(0.1f, 0.5f, 0f, 0f, 0f))
+    }
 }

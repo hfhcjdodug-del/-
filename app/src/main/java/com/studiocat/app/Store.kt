@@ -46,7 +46,8 @@ class Store(private val context: Context) {
             clips.put(
                 JSONObject().put("id", it.id).put("file", it.file).put("kind", it.kind.name)
                     .put("source", it.sourceMs).put("start", it.startMs).put("end", it.endMs)
-                    .put("filter", it.filter.name).put("effect", it.effect.name).put("entrance", it.entrance.name),
+                    .put("filter", it.filter.name).put("effect", it.effect.name).put("entrance", it.entrance.name)
+                    .put("zoom", it.zoom.toDouble()).put("panX", it.panX.toDouble()).put("panY", it.panY.toDouble()),
             )
         }
         val layers = JSONArray()
@@ -99,6 +100,7 @@ class Store(private val context: Context) {
                 c.getLong("source"), c.getLong("start"), c.getLong("end"),
                 ClipFilter.valueOf(c.optString("filter", "NONE")), ClipEffect.valueOf(c.optString("effect", "NONE")),
                 Entrance.valueOf(c.optString("entrance", "NONE")),
+                c.optDouble("zoom", 1.0).toFloat(), c.optDouble("panX", 0.0).toFloat(), c.optDouble("panY", 0.0).toFloat(),
             )
         }
         val l = json.optJSONArray("layers") ?: JSONArray()

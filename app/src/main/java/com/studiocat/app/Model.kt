@@ -1,6 +1,7 @@
 package com.studiocat.app
 
 const val MIN_CLIP_MS = 100L
+const val MAX_ZOOM = 6f
 
 enum class Kind { VIDEO, IMAGE, SVGA }
 
@@ -15,8 +16,27 @@ data class Clip(
     val filter: ClipFilter = ClipFilter.NONE,
     val effect: ClipEffect = ClipEffect.NONE,
     val entrance: Entrance = Entrance.NONE,
+    /** How far the user has zoomed into the picture, and where its centre moved to, as a fraction of the canvas. */
+    val zoom: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
 ) {
     val durationMs: Long get() = endMs - startMs
+
+    /**
+     * A two finger gesture: zoom by [factor] around the point ([cx], [cy]), measured from the canvas centre,
+     * then move by ([dx], [dy]). The picture always keeps covering the canvas.
+     */
+    fun zoomed(factor: Float, cx: Float, cy: Float, dx: Float, dy: Float): Clip {
+        val z = (zoom * factor).coerceIn(1f, MAX_ZOOM)
+        val by = z / zoom
+        val limit = (z - 1) / 2
+        return copy(
+            zoom = z,
+            panX = (cx - (cx - panX) * by + dx).coerceIn(-limit, limit),
+            panY = (cy - (cy - panY) * by + dy).coerceIn(-limit, limit),
+        )
+    }
 }
 
 /** Chroma key settings. [color] is ARGB. */

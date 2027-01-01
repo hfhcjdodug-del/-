@@ -406,6 +406,45 @@ class LayersTest {
         }
     }
 
+    /** Two fingers on the preview zoom into the clip, and the export shows the same. */
+    @Test fun pinchingThePreviewZoomsTheClip() {
+        val store = Store(context)
+        val created = store.create("zoom-test")
+        try {
+            val dir = store.dir(created.id)
+            image(File(dir, "target.png"), Color.GREEN, Color.RED)
+            val clip = Clip("b", "target.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
+            store.save(created.copy(clips = listOf(clip)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("zoom-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithTag("preview").performTouchInput {
+                down(0, center + Offset(-20f, 0f))
+                down(1, center + Offset(20f, 0f))
+                repeat(12) {
+                    moveBy(0, Offset(-9f, 0f))
+                    moveBy(1, Offset(9f, 0f))
+                }
+                up(0)
+                up(1)
+            }
+            settle()
+            settle()
+            val saved = store.load(created.id)!!
+            assertTrue("zoom ${saved.clips[0].zoom}", saved.clips[0].zoom > 2.5f)
+            // The red middle now fills what was green.
+            val box = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow
+            val seen = instrumentation.uiAutomation.takeScreenshot()
+                .getPixel((box.left + box.width * 0.2f).toInt(), box.center.y.toInt())
+            assertTrue("preview: ${name(seen)}", isRed(seen))
+            val out = export(saved, dir, "zoom.mp4")
+            pixel(out, 1_000, 128, 180).let { assertTrue("export: ${name(it)}", isRed(it)) }
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
     @Test fun pinchingStretchesTheTimeline() {
         val store = Store(context)
         val created = store.create("pinch-test")

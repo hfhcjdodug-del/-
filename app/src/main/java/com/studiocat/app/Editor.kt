@@ -323,6 +323,11 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             modifier = Modifier.fillMaxWidth().weight(1f),
             onEditStart = { if (player.isPlaying) player.pause() },
             now = { now() },
+            onZoom = { i, clip ->
+                if (!busy && i in project.clips.indices) {
+                    project = project.copy(clips = project.clips.toMutableList().also { it[i] = clip })
+                }
+            },
         )
         trackedLayer?.let { layer ->
             // Keyframe controls; left to right like the timeline below them.
