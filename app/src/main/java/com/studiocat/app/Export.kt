@@ -82,8 +82,6 @@ private class VideoFrames(file: File) {
     private val info = MediaCodec.BufferInfo()
     private var inputDone = false
     private var outputDone = false
-    private var held = -1
-    private var heldUs = 0L
     private var next = -1
     private var nextUs = 0L
     private var firstUs = Long.MIN_VALUE
@@ -100,35 +98,33 @@ private class VideoFrames(file: File) {
         decoder.start()
     }
 
+    /** At most one output buffer is held at a time: some decoders stall otherwise. */
     fun advanceTo(targetUs: Long) {
         var idle = 0
         while (true) {
             if (next < 0) {
-                if (outputDone) break
+                if (outputDone) return
                 if (!decodeNext()) {
-                    check(++idle < 800) { "video layer decoder stalled: inputDone=$inputDone shown=$shown held=$held at=$heldUs target=$targetUs" }
+                    check(++idle < 800) { "video layer decoder stalled: inputDone=$inputDone shown=$shown target=$targetUs" }
                     continue
                 }
                 idle = 0
+                if (next < 0) return
             }
-            if (next < 0) break
-            // Keep the latest frame at or before the target; before any frame is shown, take the first.
-            if (nextUs > targetUs && (held >= 0 || shown)) break
-            if (held >= 0) decoder.releaseOutputBuffer(held, false)
-            held = next
-            heldUs = nextUs
-            next = -1
-            if (heldUs > targetUs) break
+            // A frame from the future stays pending; before any frame is shown, take the first.
+            if (nextUs > targetUs && shown) return
+            render()
         }
-        if (held >= 0) {
-            available.drainPermits()
-            decoder.releaseOutputBuffer(held, true)
-            held = -1
-            check(available.tryAcquire(2, TimeUnit.SECONDS)) { "video layer frame timed out" }
-            surfaceTexture.updateTexImage()
-            surfaceTexture.getTransformMatrix(matrix)
-            shown = true
-        }
+    }
+
+    private fun render() {
+        available.drainPermits()
+        decoder.releaseOutputBuffer(next, true)
+        next = -1
+        check(available.tryAcquire(2, TimeUnit.SECONDS)) { "video layer frame timed out" }
+        surfaceTexture.updateTexImage()
+        surfaceTexture.getTransformMatrix(matrix)
+        shown = true
     }
 
     /** Feeds the decoder and fetches at most one output buffer into [next]. */
