@@ -30,6 +30,30 @@ class ProjectTest {
         assertEquals(two, two.move(0, -1))
     }
 
+    @Test fun layerFollowsItsRecordedPath() {
+        val layer = Layer(
+            "l", "x", Kind.IMAGE, 100, 50, 1_000, 1_000, 2_000,
+            path = listOf(Key(0, 0.2f, 0.2f), Key(1_000, 0.6f, 0.4f)),
+        )
+        assertEquals(0.4f, layer.at(1_500).x, 0.001f)
+        assertEquals(0.3f, layer.at(1_500).y, 0.001f)
+        assertEquals(0.2f, layer.at(0).x, 0.001f)
+        assertEquals(0.6f, layer.at(2_900).x, 0.001f)
+        assertEquals(0.7f, layer.moved(0.1f, 0f).at(2_900).x, 0.001f)
+    }
+
+    @Test fun newRecordingReplacesOnlyWhatItCovers() {
+        val old = listOf(0L, 100L, 200L, 300L).map { Key(it, 0f, 0f) }
+        val new = listOf(Key(90, 1f, 1f), Key(210, 1f, 1f))
+        assertEquals(listOf(0L, 90L, 210L, 300L), mergePath(old, new).map { it.t })
+    }
+
+    @Test fun exportSizesFollowTheRatio() {
+        assertEquals(3840 to 2160, canvasSize(Ratio.WIDE, 2160))
+        assertEquals(1440 to 2560, canvasSize(Ratio.TALL, 1440))
+        assertEquals(1080 to 1080, canvasSize(Ratio.SQUARE, 1080))
+    }
+
     @Test fun touchMapsIntoTheLayer() {
         val layer = Layer("l", "x", Kind.IMAGE, 100, 50, 1_000, 0, 1_000, scale = 0.5f)
         // On a 200 x 100 canvas the layer covers x 50..150, y 25..75.

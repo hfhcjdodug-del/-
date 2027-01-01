@@ -2,27 +2,22 @@
 
 package com.studiocat.app
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -53,6 +48,11 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var exporter by remember { mutableStateOf<Transformer?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
+    var tracking by remember { mutableStateOf(false) }
+    var speed by remember { mutableFloatStateOf(1f) }
+    var trimming by remember { mutableStateOf(false) }
+    var choosingQuality by remember { mutableStateOf(false) }
+    var savedSize by remember { mutableStateOf("") }
 
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(Unit) { onDispose { player.release(); exporter?.cancel() } }
@@ -86,7 +86,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 if (player.isPlaying) selected = i
                 playing = player.isPlaying
             }
-            delay(50)
+            delay(33)
         }
     }
     LaunchedEffect(exporter) {
@@ -140,16 +140,55 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
     }
 
-    fun startExport() {
+    /** The exact position, read from the player rather than the last poll. */
+    fun now(): Long =
+        if (player.mediaItemCount == 0) 0 else project.offsetOf(player.currentMediaItemIndex) + player.currentPosition
+
+    fun seekTimeline(ms: Long) {
+        if (project.clips.isEmpty()) return
+        var offset = 0L
+        var i = 0
+        while (i < project.clips.lastIndex && ms >= offset + project.clips[i].durationMs) {
+            offset += project.clips[i].durationMs
+            i++
+        }
+        selected = i
+        positionMs = ms.coerceIn(0, project.durationMs)
+        player.seekTo(i, (ms - offset).coerceIn(0, project.clips[i].durationMs))
+    }
+
+    fun setTracking(on: Boolean) {
         player.pause()
+        tracking = on
+        picking = false
+        if (!on) speed = 1f
+        val layer = project.layer(selectedLayer) ?: return
+        // Recording starts where the layer is on screen.
+        if (on && !layer.visibleAt(now())) seekTimeline(layer.startMs)
+    }
+
+    fun selectLayer(id: String?) {
+        if (tracking) setTracking(false)
+        picking = false
+        selectedLayer = id
+    }
+
+    fun startExport(quality: Quality) {
+        player.pause()
+        tracking = false
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
         progress = 0
         try {
+            val (width, height) = canvasSize(project.ratio, quality.side ?: store.sourceSide(project))
             val comp = composition(
-                project, { store.media(project.id, it) }, project.ratio.width, project.ratio.height,
+                project, { store.media(project.id, it) }, width, height,
                 { store.media(project.id, it) },
             )
-            exporter = export(context.applicationContext, comp, out) { error ->
+            savedSize = ""
+            exporter = export(
+                context.applicationContext, comp, out, bitrateFor(width, height),
+                onSize = { w, h -> savedSize = "\n" + ltr("$w × $h") },
+            ) { error ->
                 exporter = null
                 if (error != null) {
                     out.delete()
@@ -158,7 +197,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     saving = true
                     scope.launch {
                         message = withContext(Dispatchers.IO) {
-                            runCatching { "تم الحفظ: " + saveToGallery(context, out) }
+                            runCatching { "تم الحفظ: " + saveToGallery(context, out) + savedSize }
                                 .getOrElse { "تعذر الحفظ: ${it.message}" }
                                 .also { out.delete() }
                         }
@@ -174,11 +213,22 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val busy = importing || saving || exporter != null
     val hasClip = selected in project.clips.indices
 
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
-        Row {
-            TextButton(onClick = onClose, enabled = !busy) { Text("رجوع") }
-            Spacer(Modifier.weight(1f))
-            Button(onClick = { startExport() }, enabled = !busy && project.clips.isNotEmpty()) { Text("تصدير MP4") }
+    val trackedLayer = project.layer(selectedLayer)
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.back, "رجوع") }
+            Text(project.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            AssistChip(
+                onClick = { update(project.copy(ratio = Ratio.entries[(project.ratio.ordinal + 1) % Ratio.entries.size])) },
+                label = { Text(ltr(project.ratio.label)) },
+                enabled = !busy,
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { choosingQuality = true },
+                enabled = !busy && project.clips.isNotEmpty(),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("تصدير") }
         }
         Preview(
             player, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
@@ -187,9 +237,26 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             onPicked = { picking = false },
             fileOfPicked = { store.media(project.id, it) },
             modifier = Modifier.fillMaxWidth().weight(1f),
+            speed = speed,
+            tracking = tracking,
+            onTrackStart = {
+                val layer = project.layer(selectedLayer)
+                val at = now()
+                if (layer == null || at < layer.startMs || at >= project.durationMs - MIN_CLIP_MS) {
+                    message = "قدّم المؤشر إلى داخل وقت الطبقة ثم اسحب"
+                    false
+                } else {
+                    player.setPlaybackSpeed(speed)
+                    player.play()
+                    true
+                }
+            },
+            onTrackEnd = { player.pause(); player.setPlaybackSpeed(1f) },
+            now = { now() },
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"), Modifier.weight(1f))
+            FilledIconButton(
                 onClick = {
                     if (player.isPlaying) player.pause() else {
                         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
@@ -197,91 +264,124 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     }
                 },
                 enabled = !busy && project.clips.isNotEmpty(),
-            ) { Text(if (playing) "إيقاف" else "تشغيل") }
-            Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"))
+            ) { Icon(if (playing) Icons.pause else Icons.play, if (playing) "إيقاف" else "تشغيل") }
             Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = { update(project.copy(ratio = Ratio.entries[(project.ratio.ordinal + 1) % Ratio.entries.size])) },
-                enabled = !busy,
-            ) { Text(ltr(project.ratio.label)) }
         }
-        Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
-        // Timelines run left to right even in an Arabic interface.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(72.dp)) {
-                project.clips.forEachIndexed { i, clip ->
-                    Thumbnail(
-                        store.media(project.id, clip), clip,
-                        Modifier
-                            .width((clip.durationMs / 1000f * 24).coerceIn(48f, 600f).dp)
-                            .fillMaxHeight()
-                            .padding(horizontal = 1.dp)
-                            .then(
-                                if (i == selected) Modifier.border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary))
-                                else Modifier,
-                            )
-                            .clickable { selected = i; selectedLayer = null; player.seekTo(i, 0) },
+        Timeline(
+            project, { store.media(project.id, it) }, positionMs, selected, selectedLayer,
+            onScrub = { player.pause(); seekTimeline(it) },
+            onClip = { i ->
+                selectLayer(null)
+                seekTimeline(project.offsetOf(i))
+            },
+            onLayer = { selectLayer(if (it == selectedLayer) null else it) },
+        )
+        if (trackedLayer != null) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+            ) {
+                LayerPanel(
+                    project = project,
+                    selectedId = selectedLayer,
+                    positionMs = positionMs,
+                    busy = busy,
+                    picking = picking,
+                    onPicking = { on ->
+                        if (on && tracking) setTracking(false)
+                        picking = on
+                        val layer = project.layer(selectedLayer)
+                        if (on && layer != null) {
+                            player.pause()
+                            // The layer must be on screen to be touched.
+                            if (!layer.visibleAt(positionMs)) seekTimeline(layer.startMs)
+                        }
+                    },
+                    tracking = tracking,
+                    onTracking = { setTracking(it) },
+                    speed = speed,
+                    onSpeed = { speed = it },
+                    onChange = { update(it) },
+                )
+            }
+        } else if (trimming && hasClip) {
+            val clip = project.clips[selected]
+            var range by remember(clip) { mutableStateOf(clip.startMs.toFloat()..clip.endMs.toFloat()) }
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text("قص المقطع ${selected + 1}: " + ltr("${time(range.start.toLong())} – ${time(range.endInclusive.toLong())}"))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    RangeSlider(
+                        value = range,
+                        onValueChange = { range = it },
+                        valueRange = 0f..clip.sourceMs.toFloat(),
+                        onValueChangeFinished = { update(project.trim(selected, range.start.toLong(), range.endInclusive.toLong())) },
+                        enabled = !busy,
                     )
                 }
             }
         }
-        LayerPanel(
-            project = project,
-            selectedId = selectedLayer,
-            positionMs = positionMs,
-            busy = busy,
-            fileOf = { store.media(project.id, it) },
-            onSelect = { selectedLayer = it; picking = false },
-            onAdd = { layerPicker.launch(arrayOf("video/*", "image/*")) },
-            onAddSvga = { svgaPicker.launch(arrayOf("*/*")) },
-            picking = picking,
-            onPicking = { on ->
-                picking = on
-                val layer = project.layer(selectedLayer)
-                if (on && layer != null) {
-                    player.pause()
-                    // The layer must be on screen to be touched.
-                    if (!layer.visibleAt(positionMs)) {
-                        var offset = 0L
-                        val i = project.clips.indexOfFirst { c ->
-                            (layer.startMs < offset + c.durationMs).also { hit -> if (!hit) offset += c.durationMs }
+        Row(
+            Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState()).padding(4.dp),
+        ) {
+            ToolButton(Icons.add, "استيراد", !busy) { picker.launch(arrayOf("video/*", "image/*")) }
+            ToolButton(Icons.layers, "تركيب", !busy && project.clips.isNotEmpty()) {
+                selectLayer(null)
+                layerPicker.launch(arrayOf("video/*", "image/*"))
+            }
+            ToolButton(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
+                selectLayer(null)
+                svgaPicker.launch(arrayOf("*/*"))
+            }
+            ToolButton(Icons.split, "تقسيم", !busy && hasClip) {
+                val i = player.currentMediaItemIndex
+                val next = project.split(i, player.currentPosition, UUID.randomUUID().toString())
+                if (next == project) message = "ضع المؤشر داخل المقطع للتقسيم" else { selected = i; update(next) }
+            }
+            ToolButton(Icons.trim, "قص", !busy && hasClip) { selectLayer(null); trimming = !trimming }
+            ToolButton(Icons.earlier, "تقديم", !busy && selected > 0) {
+                val i = selected
+                selected = (i - 1).coerceAtLeast(0)
+                update(project.move(i, -1))
+            }
+            ToolButton(Icons.later, "تأخير", !busy && selected < project.clips.lastIndex) {
+                val i = selected
+                selected = (i + 1).coerceAtMost(project.clips.lastIndex)
+                update(project.move(i, 1))
+            }
+            ToolButton(Icons.delete, "حذف المقطع", !busy && hasClip) { update(project.remove(selected)) }
+        }
+        if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+
+    if (choosingQuality) {
+        val original by produceState<Int?>(null) {
+            value = withContext(Dispatchers.IO) { store.sourceSide(project) }
+        }
+        AlertDialog(
+            onDismissRequest = { choosingQuality = false },
+            title = { Text("جودة التصدير") },
+            text = {
+                Column {
+                    Quality.entries.forEach { q ->
+                        val side = q.side ?: original
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp))
+                                .background(Tile).clickable(enabled = side != null) {
+                                    choosingQuality = false
+                                    startExport(q)
+                                }.padding(12.dp),
+                        ) {
+                            Text(q.label)
+                            if (side != null) {
+                                val (w, h) = canvasSize(project.ratio, side)
+                                Text(ltr("$w × $h"), style = MaterialTheme.typography.bodySmall, color = Accent)
+                            }
                         }
-                        if (i >= 0) player.seekTo(i, layer.startMs - offset)
                     }
                 }
             },
-            onChange = { update(it) },
+            confirmButton = { TextButton(onClick = { choosingQuality = false }) { Text("إلغاء") } },
         )
-        if (hasClip && selectedLayer == null) {
-            val clip = project.clips[selected]
-            var range by remember(clip) { mutableStateOf(clip.startMs.toFloat()..clip.endMs.toFloat()) }
-            Text("قص: " + ltr("${time(range.start.toLong())} – ${time(range.endInclusive.toLong())}"))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                RangeSlider(
-                    value = range,
-                    onValueChange = { range = it },
-                    valueRange = 0f..clip.sourceMs.toFloat(),
-                    onValueChangeFinished = { update(project.trim(selected, range.start.toLong(), range.endInclusive.toLong())) },
-                    enabled = !busy,
-                )
-            }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton(onClick = { picker.launch(arrayOf("video/*", "image/*")) }, enabled = !busy) { Text("+ استيراد") }
-            TextButton(
-                onClick = {
-                    val i = player.currentMediaItemIndex
-                    val next = project.split(i, player.currentPosition, UUID.randomUUID().toString())
-                    if (next == project) message = "ضع المؤشر داخل المقطع للتقسيم" else { selected = i; update(next) }
-                },
-                enabled = !busy && hasClip,
-            ) { Text("تقسيم") }
-            TextButton(onClick = { val i = selected; selected = (i - 1).coerceAtLeast(0); update(project.move(i, -1)) }, enabled = !busy && selected > 0) { Text("تقديم") }
-            TextButton(onClick = { val i = selected; selected = (i + 1).coerceAtMost(project.clips.lastIndex); update(project.move(i, 1)) }, enabled = !busy && selected < project.clips.lastIndex) { Text("تأخير") }
-            TextButton(onClick = { update(project.remove(selected)) }, enabled = !busy && hasClip) { Text("حذف المقطع") }
-        }
-        }
-        if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 
     if (exporter != null) {
@@ -301,32 +401,3 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     }
 }
 
-@Composable
-private fun Thumbnail(file: File, clip: Clip, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(null, file, clip.startMs) {
-        value = withContext(Dispatchers.IO) { runCatching { thumbnail(file, clip) }.getOrNull() }
-    }
-    val b = bitmap
-    if (b == null) Surface(modifier, color = MaterialTheme.colorScheme.surfaceVariant) {}
-    else Image(b.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
-}
-
-/** Decodes small previews only, to keep memory low on long timelines. */
-private fun thumbnail(file: File, clip: Clip): Bitmap? {
-    if (clip.kind == Kind.IMAGE) {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        var sample = 1
-        while (bounds.outHeight / (sample * 2) >= 144) sample *= 2
-        return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
-    val r = MediaMetadataRetriever()
-    return try {
-        r.setDataSource(file.path)
-        r.getFrameAtTime(clip.startMs * 1000)?.let {
-            Bitmap.createScaledBitmap(it, maxOf(1, it.width * 144 / it.height), 144, true)
-        }
-    } finally {
-        r.release()
-    }
-}

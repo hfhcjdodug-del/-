@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,12 +26,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val colors = darkColorScheme(
-                primary = Color(0xFFFF8A3D),
-                background = Color(0xFF17151F),
-                surface = Color(0xFF221F2E),
-            )
-            MaterialTheme(colorScheme = colors) {
+            MaterialTheme(colorScheme = StudioColors) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.safeDrawingPadding()) { App() }
@@ -54,22 +53,32 @@ private fun App() {
         return
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("ستوديو كات", style = MaterialTheme.typography.headlineMedium)
+        Text("ستوديو كات", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+        Row(
+            Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(20.dp)).background(AccentGradient)
+                .clickable { openId = store.create("مشروع ${projects.size + 1}").id },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.add, null, Modifier.size(28.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("مشروع جديد", style = MaterialTheme.typography.titleLarge)
+        }
         Spacer(Modifier.height(12.dp))
-        Button(onClick = { openId = store.create("مشروع ${projects.size + 1}").id }) { Text("مشروع جديد") }
-        LazyColumn {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(projects, key = { it.id }) { p ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { openId = p.id }.padding(vertical = 12.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel)
+                        .clickable { openId = p.id }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(p.name)
+                        Text(p.name, style = MaterialTheme.typography.titleMedium)
                         Text("${p.clips.size} مقطع · ${ltr(time(p.durationMs))}", style = MaterialTheme.typography.bodySmall)
                     }
-                    TextButton(onClick = { toDelete = p }) { Text("حذف") }
+                    IconButton(onClick = { toDelete = p }) { Icon(Icons.delete, "حذف") }
                 }
-                HorizontalDivider()
             }
         }
     }

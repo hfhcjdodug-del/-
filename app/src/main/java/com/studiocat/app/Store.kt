@@ -54,7 +54,10 @@ class Store(private val context: Context) {
                     .put("key", it.chroma.enabled).put("color", it.chroma.color)
                     .put("similarity", it.chroma.similarity.toDouble())
                     .put("smoothness", it.chroma.smoothness.toDouble())
-                    .put("spill", it.chroma.spill.toDouble()),
+                    .put("spill", it.chroma.spill.toDouble())
+                    .put("path", JSONArray().also { a ->
+                        it.path.forEach { k -> a.put(JSONArray().put(k.t).put(k.x.toDouble()).put(k.y.toDouble())) }
+                    }),
             )
         }
         val bytes = JSONObject().put("name", p.name).put("ratio", p.ratio.name)
@@ -89,6 +92,12 @@ class Store(private val context: Context) {
                 o.getInt("w"), o.getInt("h"), o.getLong("source"), o.getLong("start"), o.getLong("duration"),
                 f("x"), f("y"), f("scale"), f("rotation"),
                 Chroma(o.getBoolean("key"), o.getInt("color"), f("similarity"), f("smoothness"), f("spill")),
+                o.optJSONArray("path")?.let { a ->
+                    (0 until a.length()).map { j ->
+                        val k = a.getJSONArray(j)
+                        Key(k.getLong(0), k.getDouble(1).toFloat(), k.getDouble(2).toFloat())
+                    }
+                }.orEmpty(),
             )
         }
         Project(id, json.getString("name"), clips, layers, Ratio.valueOf(json.optString("ratio", Ratio.WIDE.name)))
@@ -118,6 +127,23 @@ class Store(private val context: Context) {
             }
         }.onFailure { file.delete() }.getOrNull()
     }
+}
+
+/** The shorter side of the sharpest clip on the main track, for "original quality" export. */
+fun Store.sourceSide(project: Project): Int {
+    val sides = project.clips.distinctBy { it.file }.mapNotNull { clip ->
+        runCatching {
+            val file = media(project.id, clip)
+            if (clip.kind == Kind.IMAGE) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, bounds)
+                minOf(bounds.outWidth, bounds.outHeight)
+            } else {
+                mediaSize(file, clip.kind).let { (w, h) -> minOf(w, h) }
+            }
+        }.getOrNull()
+    }
+    return (sides.maxOrNull() ?: 1080).coerceIn(360, 2160)
 }
 
 /** Imports a file and turns it into a layer starting at [atMs]. */

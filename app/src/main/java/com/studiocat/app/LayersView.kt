@@ -48,6 +48,7 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
     private var fileOf: (Layer) -> File = { File(it.file) }
     private var positionMs = 0L
     private var playing = false
+    private var speed = 1f
     private val players = HashMap<String, ExoPlayer>()
     private val pending = HashSet<String>()
     private var ready = false
@@ -57,7 +58,8 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
         surfaceTextureListener = this
     }
 
-    fun show(layers: List<Layer>, fileOf: (Layer) -> File, positionMs: Long, playing: Boolean) {
+    fun show(layers: List<Layer>, fileOf: (Layer) -> File, positionMs: Long, playing: Boolean, speed: Float = 1f) {
+        this.speed = speed
         this.layers = layers
         this.fileOf = fileOf
         this.positionMs = positionMs
@@ -79,10 +81,11 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
                 if (player.currentPosition > 100) player.seekTo(0)
             } else {
                 if (abs(player.currentPosition - target) > if (playing) 250 else 40) player.seekTo(target)
+                player.setPlaybackSpeed(speed)
                 player.playWhenReady = playing
             }
         }
-        val now = layers.filter { it.visibleAt(positionMs) }
+        val now = layers.filter { it.visibleAt(positionMs) }.map { it.at(positionMs) }
         val files = now.filter { it.kind == Kind.IMAGE }.associate { it.id to fileOf(it) }
         val animations = now.filter { it.kind == Kind.SVGA }.associateWith { fileOf(it) }
         val at = positionMs

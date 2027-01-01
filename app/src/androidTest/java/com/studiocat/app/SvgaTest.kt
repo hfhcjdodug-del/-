@@ -26,7 +26,8 @@ class SvgaTest {
 
     private fun painted(b: Bitmap): Int {
         var n = 0
-        for (y in 0 until b.height step 4) for (x in 0 until b.width step 4) if (b.getPixel(x, y) ushr 24 > 20) n++
+        // Every pixel: some samples draw a shape only a few pixels wide.
+        for (y in 0 until b.height) for (x in 0 until b.width) if (b.getPixel(x, y) ushr 24 > 20) n++
         return n
     }
 

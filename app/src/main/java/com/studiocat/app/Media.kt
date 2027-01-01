@@ -12,6 +12,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -65,13 +67,27 @@ fun export(
     context: Context,
     composition: Composition,
     out: File,
+    bitrate: Int? = null,
+    onSize: (Int, Int) -> Unit = { _, _ -> },
     onDone: (ExportException?) -> Unit,
 ): Transformer {
-    val transformer = Transformer.Builder(context)
+    val builder = Transformer.Builder(context)
+    if (bitrate != null) {
+        // The fallback stays on, so a phone that cannot encode the size gets the nearest one it can.
+        builder.setEncoderFactory(
+            DefaultEncoderFactory.Builder(context)
+                .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                .build(),
+        )
+    }
+    val transformer = builder
         .setVideoMimeType(MimeTypes.VIDEO_H264)
         .setAudioMimeType(MimeTypes.AUDIO_AAC)
         .addListener(object : Transformer.Listener {
-            override fun onCompleted(composition: Composition, exportResult: ExportResult) = onDone(null)
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                onSize(exportResult.width, exportResult.height)
+                onDone(null)
+            }
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) =
                 onDone(exportException)
         })

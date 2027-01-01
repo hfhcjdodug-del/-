@@ -97,6 +97,21 @@ class LayersTest {
         }
     }
 
+    @Test fun exportFollowsTheRecordedPath() {
+        val dir = File(context.cacheDir, "pathtest").apply { mkdirs() }
+        image(File(dir, "blue.png"), Color.BLUE)
+        image(File(dir, "red.png"), Color.RED)
+        val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
+        val layer = Layer(
+            "l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 2_000, scale = 0.25f,
+            path = listOf(Key(0, 0.25f, 0.5f), Key(500, 0.25f, 0.5f), Key(1_500, 0.75f, 0.5f)),
+        )
+        val out = export(Project("p", "t", listOf(clip), listOf(layer)), dir, "path.mp4")
+        pixel(out, 200, 160, 180).let { assertTrue("start, left: ${name(it)}", isRed(it)) }
+        pixel(out, 1_800, 480, 180).let { assertTrue("end, right: ${name(it)}", isRed(it)) }
+        pixel(out, 1_800, 160, 180).let { assertTrue("end, left: ${name(it)}", isBlue(it)) }
+    }
+
     @Test fun previewShowsKeyedLayer() {
         val store = Store(context)
         val created = store.create("preview-test")

@@ -25,6 +25,14 @@ data class Chroma(
     val spill: Float = 0.10f,
 )
 
+/** One recorded finger position; [t] counts from the layer's start. */
+data class Key(val t: Long, val x: Float, val y: Float)
+
+/** A fresh recording replaces the part of the old path that it covers. */
+fun mergePath(old: List<Key>, new: List<Key>): List<Key> =
+    if (new.isEmpty()) old
+    else old.filter { it.t < new.first().t } + new + old.filter { it.t > new.last().t }
+
 /**
  * A video or image drawn above the clips. [x], [y] are the centre as a fraction of the canvas
  * (origin top left); [scale] 1 means "fits the canvas"; [startMs] is a timeline position.
@@ -43,7 +51,25 @@ data class Layer(
     val scale: Float = 0.6f,
     val rotation: Float = 0f,
     val chroma: Chroma = Chroma(),
+    val path: List<Key> = emptyList(),
 ) {
+    /** The layer as placed at timeline position [ms], following the recorded path if there is one. */
+    fun at(ms: Long): Layer {
+        if (path.isEmpty()) return this
+        val t = ms - startMs
+        val next = path.indexOfFirst { it.t > t }
+        if (next == 0) return copy(x = path[0].x, y = path[0].y)
+        if (next < 0) return copy(x = path.last().x, y = path.last().y)
+        val a = path[next - 1]
+        val b = path[next]
+        val f = (t - a.t).toFloat() / (b.t - a.t)
+        return copy(x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f)
+    }
+
+    /** Moves the layer together with its whole path. */
+    fun moved(dx: Float, dy: Float) =
+        copy(x = x + dx, y = y + dy, path = path.map { Key(it.t, it.x + dx, it.y + dy) })
+
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
 
     /** Where a canvas point falls inside the layer (0..1 from its top left), or null if outside. */
@@ -79,6 +105,21 @@ data class Layer(
 enum class Ratio(val width: Int, val height: Int, val label: String) {
     WIDE(1280, 720, "16:9"), TALL(720, 1280, "9:16"), SQUARE(720, 720, "1:1")
 }
+
+/** Export sizes, named by the length of the shorter side. ORIGINAL follows the imported clips. */
+enum class Quality(val label: String, val side: Int?) {
+    ORIGINAL("نفس جودة المقطع الأساسية", null), FHD("1080p", 1080), QHD("2K", 1440), UHD("4K", 2160)
+}
+
+/** Even width and height, as video encoders require. */
+fun canvasSize(ratio: Ratio, side: Int): Pair<Int, Int> {
+    val short = minOf(ratio.width, ratio.height)
+    fun even(v: Int) = (v * side / short) / 2 * 2
+    return even(ratio.width) to even(ratio.height)
+}
+
+fun bitrateFor(width: Int, height: Int): Int =
+    (width.toLong() * height * 30 * 14 / 100).coerceIn(4_000_000L, 60_000_000L).toInt()
 
 data class Project(
     val id: String,

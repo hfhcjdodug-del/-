@@ -1,0 +1,67 @@
+package com.studiocat.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+val Accent = Color(0xFF8B7CFF)
+val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF8B7CFF), Color(0xFFC86DD7)))
+val Panel = Color(0xFF17171F)
+val Tile = Color(0xFF22222D)
+
+val StudioColors = darkColorScheme(
+    primary = Accent,
+    onPrimary = Color.White,
+    secondaryContainer = Color(0xFF3A3560),
+    background = Color(0xFF0E0E13),
+    surface = Color(0xFF0E0E13),
+    surfaceVariant = Tile,
+)
+
+private fun icon(path: String): ImageVector =
+    ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
+        .build()
+
+object Icons {
+    val back = icon("M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z")
+    val play = icon("M8 5v14l11-7z")
+    val pause = icon("M6 19h4V5H6v14zm8-14v14h4V5h-4z")
+    val add = icon("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
+    val layers = icon("M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z")
+    val star = icon("M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z")
+    val split = icon("M11 2h2v20h-2zM3 6h6v12H3zM15 6h6v12h-6z")
+    val trim = icon("M4 4h3v16H4zM17 4h3v16h-3zM9 11h6v2H9z")
+    val delete = icon("M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z")
+    val earlier = icon("M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z")
+    val later = icon("M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z")
+}
+
+/** One button of the bottom toolbar. */
+@Composable
+fun ToolButton(image: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick).alpha(if (enabled) 1f else 0.35f)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Tile), contentAlignment = Alignment.Center) {
+            Icon(image, null, Modifier.size(22.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}

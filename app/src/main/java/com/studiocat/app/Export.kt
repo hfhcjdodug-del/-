@@ -39,14 +39,14 @@ class LayersEffect(private val layers: List<Layer>, private val fileOf: (Layer) 
                     val p = painter ?: Painter().also { painter = it }
                     val ms = presentationTimeUs / 1000
                     // Decode first: it must not disturb the draw calls below.
-                    val frames = layers.filter { it.visibleAt(ms) }.map { layer ->
+                    val frames = layers.filter { it.visibleAt(ms) }.map { it.at(ms) }.map { layer ->
                         if (layer.kind == Kind.SVGA) {
                             val svga = animations.getOrPut(layer.id) { SvgaTexture(SvgaMovie.load(fileOf(layer))) }
                             svga.show(ms - layer.startMs)
                             Triple(layer, svga.texture, FLIP)
                         } else if (layer.kind == Kind.IMAGE) {
                             val tex = images.getOrPut(layer.id) {
-                                val bitmap = loadImage(fileOf(layer))
+                                val bitmap = loadImage(fileOf(layer), maxOf(size.width, size.height))
                                 bitmapTexture(bitmap).also { bitmap.recycle() }
                             }
                             Triple(layer, tex, FLIP)
