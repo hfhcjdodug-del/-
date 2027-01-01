@@ -1,7 +1,7 @@
 package com.studiocat.app
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import org.junit.Assert.assertEquals
 import kotlin.math.abs
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -394,7 +394,7 @@ class LayersTest {
             compose.mainClock.autoAdvance = false
             settle()
             repeat(8) {
-                compose.onNodeWithTag("toolbar").performTouchInput { swipeLeft() }
+                compose.onNodeWithTag("toolbar").performTouchInput { swipeRight() }
                 settle()
             }
             compose.onNodeWithText("حذف المقطع").assertIsDisplayed().performClick()
