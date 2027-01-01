@@ -43,17 +43,38 @@ fun composition(
     width: Int,
     height: Int,
     layerFileOf: (Layer) -> File = { error("no layer files") },
+    audioFileOf: (AudioTrack) -> File = { error("no audio files") },
 ): Composition {
     val frame = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
     val items = project.clips.map { clip ->
         val b = EditedMediaItem.Builder(mediaItem(fileOf(clip), clip))
-            .setEffects(Effects(emptyList(), listOf(frame)))
+        val volume = project.videoVolume
+        val audio = if (volume < 0.999f) listOf(GainProcessor { volume }) else emptyList()
+        b.setEffects(Effects(audio, listOf(frame)))
         if (clip.kind == Kind.IMAGE) b.setDurationUs(clip.durationMs * 1000).setFrameRate(30)
         b.build()
     }
     val sequence = EditedMediaItemSequence.Builder(items).build()
     // Images and muted videos have no audio track, so force one to keep mixed timelines valid.
-    val builder = Composition.Builder(listOf(sequence)).experimentalSetForceAudioTrack(true)
+    // Each song is its own audio sequence: silence up to its start, then the chosen part.
+    val total = project.durationMs
+    val songs = project.audios.mapNotNull { track ->
+        // Never longer than the picture, or the export would grow past the video.
+        val length = minOf(track.durationMs, total - track.startMs)
+        if (length < MIN_CLIP_MS) return@mapNotNull null
+        val clipping = MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(track.fromMs).setEndPositionMs(track.fromMs + length).build()
+        val item = EditedMediaItem.Builder(
+            MediaItem.Builder().setUri(Uri.fromFile(audioFileOf(track))).setClippingConfiguration(clipping).build(),
+        )
+            .setRemoveVideo(true)
+            .setEffects(Effects(listOf(GainProcessor { track.gainAt(it, length) }), emptyList()))
+            .build()
+        val song = EditedMediaItemSequence.Builder()
+        if (track.startMs > 0) song.addGap(track.startMs * 1000)
+        song.addItem(item).build()
+    }
+    val builder = Composition.Builder(listOf(sequence) + songs).experimentalSetForceAudioTrack(true)
     // Composition level effects see timeline timestamps, which is what layers are placed by.
     if (project.layers.isNotEmpty()) {
         val overlay = LayersEffect(project.layers, layerFileOf)

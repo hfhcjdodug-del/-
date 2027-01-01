@@ -64,6 +64,9 @@ fun Timeline(
     onLayer: (String) -> Unit,
     onMoveLayer: (String, Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
+    selectedAudio: String? = null,
+    onAudio: (String) -> Unit = {},
+    onMoveAudio: (String, Long) -> Unit = { _, _ -> },
 ) {
     val scroll = rememberScrollState()
     val dragged by scroll.interactionSource.collectIsDraggedAsState()
@@ -78,6 +81,7 @@ fun Timeline(
     val scrubbing by rememberUpdatedState(onScrubbing)
     val scrub by rememberUpdatedState(onScrub)
     val move by rememberUpdatedState(onMoveLayer)
+    val moveAudio by rememberUpdatedState(onMoveAudio)
     val current by rememberUpdatedState(project)
 
     LaunchedEffect(dragged, scroll.isScrollInProgress) {
@@ -177,12 +181,47 @@ fun Timeline(
                             } }
                         }
                     }
+                    project.audios.forEach { track ->
+                        key(track.id) {
+                            Box(
+                                Modifier.padding(start = length(track.startMs), top = 3.dp)
+                                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                                    .width(length(track.durationMs).coerceAtLeast(56.dp))
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (track.id == selectedAudio) Color(0xFF2E9E78) else Color(0xFF1F4D3E))
+                                    .testTag("audio-bar")
+                                    .clickable { onAudio(track.id) }
+                                    .pointerInput(pxPerMs) {
+                                        var from = 0L
+                                        var moved = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                from = current.audios.firstOrNull { it.id == track.id }?.startMs ?: 0
+                                                moved = 0f
+                                            },
+                                        ) { change, dx ->
+                                            change.consume()
+                                            moved += dx
+                                            val last = (current.durationMs - MIN_CLIP_MS).coerceAtLeast(0)
+                                            moveAudio(track.id, (from + (moved / pxPerMs).toLong()).coerceIn(0, last))
+                                        }
+                                    },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    "♪ ${track.name}", Modifier.padding(horizontal = 8.dp),
+                                    style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.width(half))
             }
             Box(
                 Modifier.align(Alignment.TopCenter).width(2.dp)
-                    .height(if (project.layers.isEmpty()) 60.dp else if (project.layers.size == 1) 88.dp else 116.dp)
+                    .height((60 + 28 * (project.layers.size + project.audios.size).coerceAtMost(2)).dp)
                     .background(Color.White),
             )
         }

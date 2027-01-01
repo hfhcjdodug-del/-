@@ -142,13 +142,74 @@ fun canvasSize(ratio: Ratio, side: Int): Pair<Int, Int> {
 fun bitrateFor(width: Int, height: Int): Int =
     (width.toLong() * height * 30 * 14 / 100).coerceIn(4_000_000L, 60_000_000L).toInt()
 
+/** Music placed at [startMs] on the timeline, playing the part of the file from [fromMs] to [toMs]. */
+data class AudioTrack(
+    val id: String,
+    val file: String,
+    val name: String,
+    val sourceMs: Long,
+    val startMs: Long,
+    val fromMs: Long = 0,
+    val toMs: Long = sourceMs,
+    val volume: Float = 1f,
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
+) {
+    val durationMs: Long get() = toMs - fromMs
+
+    fun trim(from: Long, to: Long): AudioTrack {
+        val f = from.coerceIn(0, maxOf(0, sourceMs - MIN_CLIP_MS))
+        return copy(fromMs = f, toMs = to.coerceIn(f + MIN_CLIP_MS, maxOf(f + MIN_CLIP_MS, sourceMs)))
+    }
+
+    /** Volume at [t] milliseconds into the track. [endMs] is where it is cut short, if the video ends first. */
+    fun gainAt(t: Long, endMs: Long = durationMs): Float {
+        var g = volume
+        if (fadeInMs > 0) g *= (t.toFloat() / fadeInMs).coerceIn(0f, 1f)
+        if (fadeOutMs > 0) g *= ((endMs - t).toFloat() / fadeOutMs).coerceIn(0f, 1f)
+        return g
+    }
+}
+
+/** Undo and redo over whole project states, which are small immutable values. */
+class History(initial: Project, private val limit: Int = 60) {
+    private val past = ArrayDeque<Project>()
+    private val future = ArrayDeque<Project>()
+    var current = initial
+        private set
+
+    val canUndo get() = past.isNotEmpty()
+    val canRedo get() = future.isNotEmpty()
+
+    fun commit(p: Project) {
+        if (p == current) return
+        past.addLast(current)
+        if (past.size > limit) past.removeFirst()
+        future.clear()
+        current = p
+    }
+
+    fun undo(): Project {
+        past.removeLastOrNull()?.let { future.addLast(current); current = it }
+        return current
+    }
+
+    fun redo(): Project {
+        future.removeLastOrNull()?.let { past.addLast(current); current = it }
+        return current
+    }
+}
+
 data class Project(
     val id: String,
     val name: String,
     val clips: List<Clip> = emptyList(),
     val layers: List<Layer> = emptyList(),
     val ratio: Ratio = Ratio.WIDE,
+    val audios: List<AudioTrack> = emptyList(),
+    val videoVolume: Float = 1f,
 ) {
+    fun replace(track: AudioTrack) = copy(audios = audios.map { if (it.id == track.id) track else it })
     fun layer(id: String?) = layers.firstOrNull { it.id == id }
     fun replace(layer: Layer) = copy(layers = layers.map { if (it.id == layer.id) layer else it })
 

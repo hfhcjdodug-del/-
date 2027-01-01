@@ -10,8 +10,8 @@ android {
         applicationId = "com.studiocat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // A fixed test key so each build installs over the previous one. Use a private key for a store release.

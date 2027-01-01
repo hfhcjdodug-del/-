@@ -70,4 +70,26 @@ class ProjectTest {
         assertEquals(0f to 0f, layer.uvAt(200, 100, 50f, 25f))
         assertEquals(null, layer.uvAt(200, 100, 10f, 50f))
     }
+
+    @Test fun musicFadesAndTrims() {
+        val a = AudioTrack("m", "m", "song", 10_000, 0, volume = 0.8f, fadeInMs = 1_000, fadeOutMs = 2_000)
+        assertEquals(0.4f, a.gainAt(500), 0.001f)
+        assertEquals(0.8f, a.gainAt(5_000), 0.001f)
+        assertEquals(0.4f, a.gainAt(9_000), 0.001f)
+        // Cut short by the end of the video: the fade moves with it.
+        assertEquals(0.4f, a.gainAt(3_000, 4_000), 0.001f)
+        assertEquals(9_900L to 10_000L, a.trim(99_000, 1).let { it.fromMs to it.toMs })
+    }
+
+    @Test fun undoAndRedo() {
+        val h = History(project)
+        val a = project.copy(name = "a")
+        h.commit(a)
+        h.commit(a)
+        assertEquals(project, h.undo())
+        assertEquals(a, h.redo())
+        h.undo()
+        h.commit(project.copy(name = "b"))
+        assertEquals(false, h.canRedo)
+    }
 }

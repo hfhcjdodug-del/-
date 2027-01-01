@@ -52,6 +52,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     var trimming by remember { mutableStateOf(false) }
     var choosingQuality by remember { mutableStateOf(false) }
     var savedSize by remember { mutableStateOf("") }
+    var selectedAudio by remember { mutableStateOf<String?>(null) }
+    val history = remember { History(initial) }
+    var historyTick by remember { mutableIntStateOf(0) }
 
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(Unit) { onDispose { player.release(); exporter?.cancel() } }
@@ -67,7 +70,22 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         if (p.layer(selectedLayer) == null) selectedLayer = null
     }
     // Debounced, because dragging a layer changes the project on every touch event.
-    LaunchedEffect(project) { delay(300); store.save(project) }
+    LaunchedEffect(project) {
+        delay(300)
+        history.commit(project)
+        historyTick++
+        store.save(project)
+    }
+    fun step(back: Boolean) {
+        history.commit(project)
+        val p = if (back) history.undo() else history.redo()
+        if (p.layer(selectedLayer) == null) selectedLayer = null
+        picking = false
+        update(p)
+        historyTick++
+    }
+    LaunchedEffect(project.videoVolume) { player.volume = project.videoVolume }
+    AudioPreview(project.audios, { store.media(project.id, it) }, positionMs, playing)
     val latest by rememberUpdatedState(project)
     DisposableEffect(Unit) { onDispose { store.save(latest) } }
 
@@ -156,7 +174,23 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         player.seekTo(i, (ms - offset).coerceIn(0, project.clips[i].durationMs))
     }
 
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importing = true
+        val at = positionMs.coerceIn(0, maxOf(0, project.durationMs - MIN_CLIP_MS))
+        scope.launch {
+            val track = withContext(Dispatchers.IO) { store.importAudio(project.id, uri, at, context.contentResolver) }
+            if (track == null) message = "تعذر قراءة ملف الصوت" else {
+                project = project.copy(audios = project.audios + track)
+                selectedLayer = null
+                selectedAudio = track.id
+            }
+            importing = false
+        }
+    }
+
     fun selectLayer(id: String?) {
+        selectedAudio = null
         picking = false
         selectedLayer = id
     }
@@ -169,6 +203,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             val (width, height) = canvasSize(project.ratio, quality.side ?: store.sourceSide(project))
             val comp = composition(
                 project, { store.media(project.id, it) }, width, height,
+                { store.media(project.id, it) },
                 { store.media(project.id, it) },
             )
             savedSize = ""
@@ -266,7 +301,17 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 },
                 enabled = !busy && project.clips.isNotEmpty(),
             ) { Icon(if (playing) Icons.pause else Icons.play, if (playing) "إيقاف" else "تشغيل") }
-            Spacer(Modifier.weight(1f))
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                // Reading the tick redraws these when the history changes.
+                historyTick.let {}
+                val pending = history.current != project
+                IconButton(onClick = { step(true) }, enabled = !busy && (history.canUndo || pending)) {
+                    Icon(Icons.undo, "تراجع")
+                }
+                IconButton(onClick = { step(false) }, enabled = !busy && history.canRedo && !pending) {
+                    Icon(Icons.redo, "إعادة")
+                }
+            }
         }
         Timeline(
             project, { store.media(project.id, it) }, positionMs, selected, selectedLayer,
@@ -278,6 +323,21 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 seekTimeline(project.offsetOf(i))
             },
             onLayer = { selectLayer(if (it == selectedLayer) null else it) },
+            selectedAudio = selectedAudio,
+            onAudio = { id ->
+                val next = if (id == selectedAudio) null else id
+                selectLayer(null)
+                trimming = false
+                selectedAudio = next
+            },
+            onMoveAudio = { id, start ->
+                val track = project.audios.firstOrNull { it.id == id }
+                if (track != null && !busy) {
+                    selectedLayer = null
+                    selectedAudio = id
+                    project = project.replace(track.copy(startMs = start))
+                }
+            },
             onMoveLayer = { id, start ->
                 if (id != selectedLayer) selectLayer(id)
                 val layer = project.layer(id)
@@ -308,6 +368,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     onChange = { update(it) },
                 )
             }
+        } else if (project.audios.any { it.id == selectedAudio }) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+            ) {
+                AudioPanel(project, selectedAudio, positionMs, busy) { update(it) }
+            }
         } else if (trimming && hasClip) {
             val clip = project.clips[selected]
             var range by remember(clip) { mutableStateOf(clip.startMs.toFloat()..clip.endMs.toFloat()) }
@@ -335,6 +402,13 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             ToolButton(Icons.star, "SVGA", !busy && project.clips.isNotEmpty()) {
                 selectLayer(null)
                 svgaPicker.launch(arrayOf("*/*"))
+            }
+            ToolButton(Icons.music, "موسيقى", !busy && project.clips.isNotEmpty()) {
+                selectLayer(null)
+                audioPicker.launch(arrayOf("audio/*"))
+            }
+            ToolButton(Icons.mute, if (project.videoVolume > 0f) "كتم الفيديو" else "صوت الفيديو", !busy && project.clips.isNotEmpty()) {
+                update(project.copy(videoVolume = if (project.videoVolume > 0f) 0f else 1f))
             }
             ToolButton(Icons.split, "تقسيم", !busy && hasClip) {
                 val i = player.currentMediaItemIndex

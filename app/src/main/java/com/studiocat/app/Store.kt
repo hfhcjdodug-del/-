@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,7 +61,16 @@ class Store(private val context: Context) {
                     }),
             )
         }
+        val audios = JSONArray()
+        p.audios.forEach {
+            audios.put(
+                JSONObject().put("id", it.id).put("file", it.file).put("name", it.name)
+                    .put("source", it.sourceMs).put("start", it.startMs).put("from", it.fromMs).put("to", it.toMs)
+                    .put("volume", it.volume.toDouble()).put("fadeIn", it.fadeInMs).put("fadeOut", it.fadeOutMs),
+            )
+        }
         val bytes = JSONObject().put("name", p.name).put("ratio", p.ratio.name)
+            .put("audios", audios).put("videoVolume", p.videoVolume.toDouble())
             .put("clips", clips).put("layers", layers).toString().toByteArray()
         val atomic = AtomicFile(File(dir(p.id), "project.json"))
         val out = atomic.startWrite()
@@ -103,7 +113,19 @@ class Store(private val context: Context) {
                 }.orEmpty(),
             )
         }
-        Project(id, json.getString("name"), clips, layers, Ratio.valueOf(json.optString("ratio", Ratio.WIDE.name)))
+        val m = json.optJSONArray("audios") ?: JSONArray()
+        val audios = (0 until m.length()).map { i ->
+            val o = m.getJSONObject(i)
+            AudioTrack(
+                o.getString("id"), o.getString("file"), o.getString("name"), o.getLong("source"),
+                o.getLong("start"), o.getLong("from"), o.getLong("to"), o.getDouble("volume").toFloat(),
+                o.getLong("fadeIn"), o.getLong("fadeOut"),
+            )
+        }
+        Project(
+            id, json.getString("name"), clips, layers, Ratio.valueOf(json.optString("ratio", Ratio.WIDE.name)),
+            audios, json.optDouble("videoVolume", 1.0).toFloat(),
+        )
     }.getOrNull()
 
     /** Copies a picked video or image into the project. Returns null if it cannot be read. */
@@ -169,6 +191,23 @@ fun Store.importSvga(projectId: String, uri: Uri, atMs: Long, resolver: ContentR
         resolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
         val movie = SvgaMovie.load(file)
         Layer(id, file.name, Kind.SVGA, movie.width, movie.height, movie.durationMs, atMs, movie.durationMs, scale = 1f)
+    }.onFailure { file.delete() }.getOrNull()
+}
+
+fun Store.media(projectId: String, track: AudioTrack) = File(dir(projectId), track.file)
+
+/** Copies a song into the project. Returns null if it has no readable audio. */
+fun Store.importAudio(projectId: String, uri: Uri, atMs: Long, resolver: ContentResolver): AudioTrack? {
+    val id = UUID.randomUUID().toString()
+    val file = File(dir(projectId), "$id.audio")
+    return runCatching {
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: "موسيقى"
+        resolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+        val ms = videoDurationMs(file)
+        require(ms >= MIN_CLIP_MS)
+        AudioTrack(id, file.name, name, ms, atMs)
     }.onFailure { file.delete() }.getOrNull()
 }
 
