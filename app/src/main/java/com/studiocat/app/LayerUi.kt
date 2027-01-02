@@ -337,8 +337,6 @@ fun LayerPanel(
             },
             enabled = !busy,
         ) { Text("نسخ عند المؤشر") }
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
         TextButton(onClick = { set(layer.copy(startMs = positionMs)) }, enabled = !busy) { Text("ابدأ هنا") }
         TextButton(
             onClick = {

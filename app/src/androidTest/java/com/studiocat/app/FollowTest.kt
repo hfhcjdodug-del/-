@@ -30,12 +30,20 @@ class FollowTest {
             File(dir, name).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
         save("grass.png") {}
-        save("player.png") { it.drawRect(0f, 0f, 640f, 360f, Paint().apply { color = Color.RED }) }
+        // A head, a shirt and legs: a flat colour would give nothing to hold on to.
+        save("player.png") {
+            fun part(l: Float, t: Float, r: Float, b: Float, c: Int) = it.drawRect(l, t, r, b, Paint().apply { color = c })
+            it.drawColor(Color.rgb(40, 140, 60))
+            part(230f, 0f, 410f, 70f, Color.rgb(230, 180, 140))
+            part(140f, 70f, 500f, 220f, Color.RED)
+            part(180f, 220f, 280f, 360f, Color.BLACK)
+            part(360f, 220f, 460f, 360f, Color.BLACK)
+        }
         // A video of a red square crossing the grass from x 25% to 75%, made with the exporter.
         val grass = Clip("g", "grass.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 2_000)
         val square = Layer(
-            "s", "player.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 2_000, scale = 0.1f,
-            path = listOf(Key(0, 0.25f, 0.5f, 0.1f, 0f), Key(2_000, 0.75f, 0.5f, 0.1f, 0f)),
+            "s", "player.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 2_000, scale = 0.2f,
+            path = listOf(Key(0, 0.25f, 0.5f, 0.2f, 0f), Key(2_000, 0.75f, 0.5f, 0.2f, 0f)),
         )
         val video = File(dir, "run.mp4").apply { delete() }
         val done = CountDownLatch(1)
@@ -52,15 +60,16 @@ class FollowTest {
 
         val ms = videoDurationMs(video)
         val clip = Clip("v", "run.mp4", Kind.VIDEO, ms, 0, ms)
-        val arrow = Layer("a", "player.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, ms, y = 0.3f, x = 0.25f, scale = 0.05f)
+        val arrow = Layer("a", "player.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, ms, y = 0.2f, x = 0.25f, scale = 0.05f)
         val result = follow(
             Project("p", "t", listOf(clip), listOf(arrow)), "a", { File(dir, it.file) },
-            listOf(0.25f to 0.5f), 0, {},
+            listOf(0.25f to 0.43f, 0.25f to 0.5f, 0.25f to 0.57f), 0, {},
         )
-        assertNull("lost", result.lostAtMs)
+        val path = result.layer.path.joinToString { "${it.t}:${"%.2f".format(it.x)},${"%.2f".format(it.y)}" }
+        assertNull("lost, path $path", result.lostAtMs)
         val end = result.layer.at(1_800)
         // The arrow stays above the square: same sideways place, same height as before.
-        assertTrue("x ${end.x}", abs(end.x - 0.70f) < 0.04f)
-        assertTrue("y ${end.y}", abs(end.y - 0.3f) < 0.04f)
+        assertTrue("x ${end.x}, path $path", abs(end.x - 0.70f) < 0.04f)
+        assertTrue("y ${end.y}", abs(end.y - 0.2f) < 0.04f)
     }
 }
