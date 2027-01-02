@@ -21,9 +21,11 @@ enum class ClipEffect(val label: String) {
     NONE("بدون"), ZOOM_IN("تقريب"), ZOOM_OUT("إبعاد"), SHAKE("اهتزاز"), BLUR("ضبابية")
 }
 
-enum class Entrance(val label: String) {
+/** An animation for appearing, and played backwards for leaving. [layerOnly] ones need the layer shader. */
+enum class Entrance(val label: String, val layerOnly: Boolean = false) {
     NONE("بدون"), FADE("ظهور"), FROM_RIGHT("من اليمين"), FROM_LEFT("من اليسار"), FROM_BOTTOM("من الأسفل"),
     ZOOM("تكبير"), SPIN("دوران"),
+    POP("انبثاق", true), FLASH("انبثاق لامع", true), GLOW("توهج", true), SHINE("لمعة", true),
 }
 
 const val ENTRANCE_MS = 600L
@@ -35,6 +37,10 @@ data class Pose(
     val scale: Float = 1f,
     val rotation: Float = 0f,
     val alpha: Float = 1f,
+    /** Light around and over the picture, 0..1. */
+    val glow: Float = 0f,
+    /** Where a band of light is on its way across, 0..1, or -1 without one. */
+    val shine: Float = -1f,
 )
 
 /** The entrance at [t] milliseconds into something [length] long. */
@@ -51,7 +57,17 @@ fun Entrance.poseAt(t: Long, length: Long): Pose {
         Entrance.FROM_BOTTOM -> Pose(dy = rest)
         Entrance.ZOOM -> Pose(scale = 1 - 0.7f * rest, alpha = p)
         Entrance.SPIN -> Pose(scale = 1 - 0.7f * rest, rotation = -180f * rest, alpha = p)
+        Entrance.POP -> Pose(scale = overshoot(p), alpha = minOf(1f, p * 3))
+        Entrance.FLASH -> Pose(scale = overshoot(p), alpha = minOf(1f, p * 3), glow = 1 - p)
+        Entrance.GLOW -> Pose(alpha = p, glow = kotlin.math.sin(p * Math.PI.toFloat()))
+        Entrance.SHINE -> Pose(alpha = minOf(1f, p * 2), shine = p)
     }
+}
+
+/** Grows from nothing, past full size, and settles. */
+private fun overshoot(p: Float): Float {
+    val q = p - 1
+    return (1 + 2.7f * q * q * q + 1.7f * q * q).coerceAtLeast(0.01f)
 }
 
 /** The clip's picture at [t] milliseconds into it. [blur] is a radius as a fraction of the canvas height. */

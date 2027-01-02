@@ -86,7 +86,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
     }
     var layerOptions by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedLayer) { layerOptions = false }
+    var precision by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedLayer) { layerOptions = false; precision = false }
     var selectedAudio by remember { mutableStateOf<String?>(null) }
     val history = remember { History(initial) }
     var historyTick by remember { mutableIntStateOf(0) }
@@ -363,13 +364,15 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
 
     @Composable
     fun PreviewArea(modifier: Modifier) {
+        // The arrows lie over the preview, so the video keeps its size.
+        Box(modifier) {
         Preview(
             player, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
             onTransform = { layer -> project = project.replace(layer) },
             picking = picking,
             onPicked = { picking = false },
             fileOfPicked = { store.media(project.id, it) },
-            modifier = modifier,
+            modifier = Modifier.fillMaxSize(),
             onEditStart = { if (timeline.playing) timeline.pause() },
             now = { now() },
             onZoom = { i, clip ->
@@ -378,6 +381,27 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 }
             },
         )
+        if (precision && trackedLayer != null && !picking) {
+            PrecisionArrows(
+                positionMs,
+                onNudge = { dx, dy ->
+                    timeline.pause()
+                    // Read when pressed: a held arrow keeps calling this.
+                    val layer = project.layer(selectedLayer)
+                    val at = positionMs
+                    if (layer != null && !busy && layer.visibleAt(at)) {
+                        val seen = layer.at(at)
+                        project = project.replace(layer.place(at, seen.x + dx, seen.y + dy, seen.scale, seen.rotation))
+                    }
+                },
+                onStep = { by ->
+                    timeline.pause()
+                    seekTimeline((positionMs + by).coerceIn(0, maxOf(0, project.durationMs - 1)))
+                },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        }
     }
 
     @Composable
@@ -401,12 +425,21 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                         onClick = {
                             player.pause()
                             val at = now()
-                            if (layer.visibleAt(at)) project = project.replace(layer.toggleKey(at))
-                            else message = "قدّم المؤشر إلى داخل وقت الطبقة"
+                            if (layer.visibleAt(at)) {
+                                // Adding a point opens the fine arrows.
+                                if (layer.keyAt(at) == null) precision = true
+                                project = project.replace(layer.toggleKey(at))
+                            } else message = "قدّم المؤشر إلى داخل وقت الطبقة"
                         },
                         enabled = !busy,
                         modifier = Modifier.testTag("key"),
                     ) { Text(if (layer.keyAt(positionMs) == null) "◇+ نقطة" else "◇− حذف النقطة") }
+                }
+                @Composable
+                fun Arrows() {
+                    TextButton(onClick = { precision = !precision }, modifier = Modifier.testTag("arrows")) {
+                        Text(if (precision) "✕ أسهم" else "✥ أسهم")
+                    }
                 }
                 @Composable
                 fun Next() {
@@ -416,11 +449,12 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     ) { Text("◆ ▶") }
                 }
                 if (upright) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { Previous(); Toggle(); Next() }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { Previous(); Toggle(); Next(); Arrows() }
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Toggle()
                         Row { Previous(); Next() }
+                        Arrows()
                     }
                 }
             }

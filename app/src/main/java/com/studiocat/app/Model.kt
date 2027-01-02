@@ -52,7 +52,7 @@ data class Chroma(
 data class Key(val t: Long, val x: Float, val y: Float, val scale: Float, val rotation: Float)
 
 /** Edits closer than this to a keyframe change that keyframe. */
-const val KEY_SNAP_MS = 50L
+const val KEY_SNAP_MS = 15L
 
 /**
  * A video or image drawn above the clips. [x], [y] are the centre as a fraction of the canvas
@@ -78,14 +78,20 @@ data class Layer(
     val fromMs: Long = 0,
     /** Only set on the copy that is drawn; not saved. */
     val alpha: Float = 1f,
+    val exit: Entrance = Entrance.NONE,
+    /** Like [alpha], only set on the drawn copy. */
+    val glow: Float = 0f,
+    val shine: Float = -1f,
 ) {
-    /** The layer as drawn at [ms]: its place plus the entrance animation. */
+    /** The layer as drawn at [ms]: its place plus the appearing and leaving animations. */
     fun posed(ms: Long): Layer {
         val placed = at(ms)
-        val p = entrance.poseAt(ms - startMs, durationMs)
+        val a = entrance.poseAt(ms - startMs, durationMs)
+        val b = exit.poseAt(startMs + durationMs - ms, durationMs)
         return placed.copy(
-            x = placed.x + p.dx, y = placed.y + p.dy, scale = placed.scale * p.scale,
-            rotation = placed.rotation + p.rotation, alpha = p.alpha,
+            x = placed.x + a.dx + b.dx, y = placed.y + a.dy + b.dy, scale = placed.scale * a.scale * b.scale,
+            rotation = placed.rotation + a.rotation + b.rotation, alpha = a.alpha * b.alpha,
+            glow = maxOf(a.glow, b.glow), shine = maxOf(a.shine, b.shine),
         )
     }
 
@@ -323,7 +329,7 @@ data class Project(
             before = l.path.filter { it.t < cut } + key(cut)
             after = listOf(key(0)) + l.path.filter { it.t > cut }.map { it.copy(t = it.t - cut) }
         }
-        val first = l.copy(durationMs = cut, path = before)
+        val first = l.copy(durationMs = cut, path = before, exit = Entrance.NONE)
         val second = l.copy(
             id = newId, startMs = atMs, durationMs = l.durationMs - cut, path = after,
             entrance = Entrance.NONE, fromMs = if (l.kind == Kind.IMAGE) 0 else l.fromMs + cut,

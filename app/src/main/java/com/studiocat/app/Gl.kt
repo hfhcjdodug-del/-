@@ -23,7 +23,7 @@ void main() {
 private const val FRAGMENT = """
 precision mediump float;
 uniform SAMPLER uTex;
-uniform float uKeyOn, uSimilarity, uSmoothness, uSpill, uAlpha;
+uniform float uKeyOn, uSimilarity, uSmoothness, uSpill, uAlpha, uGlow, uShine;
 uniform vec3 uKey;
 varying vec2 vUv;
 vec2 cbcr(vec3 c) {
@@ -47,7 +47,24 @@ void main() {
         float s = (1.0 - smoothstep(uSimilarity, uSimilarity + uSpill + 0.001, d)) * step(0.001, uSpill);
         rgb = mix(rgb, vec3(dot(rgb, vec3(0.299, 0.587, 0.114))), s);
     }
-    gl_FragColor = vec4(rgb * alpha, alpha) * uAlpha;
+    float halo = 0.0;
+    if (uGlow > 0.0) {
+        rgb = mix(rgb, vec3(1.0), uGlow * 0.6);
+        // Around the shape too, except on keyed layers, where the removed screen would light up.
+        if (uKeyOn < 0.5) {
+            for (int i = 0; i < 8; i++) {
+                float a = float(i) * 0.7854;
+                vec2 o = vec2(cos(a), sin(a));
+                halo += texture2D(uTex, vUv + o * 0.025).a + texture2D(uTex, vUv + o * 0.055).a;
+            }
+            halo = clamp(halo / 8.0, 0.0, 1.0) * (1.0 - alpha) * uGlow;
+        }
+    }
+    if (uShine >= 0.0) {
+        float band = 1.0 - smoothstep(0.0, 0.22, abs(vUv.x + vUv.y * 0.35 - (uShine * 1.8 - 0.22)));
+        rgb = min(rgb + vec3(band * 0.85), vec3(1.0));
+    }
+    gl_FragColor = vec4(rgb * alpha + vec3(1.0, 0.85, 0.45) * halo, alpha + halo) * uAlpha;
 }
 """
 
@@ -145,7 +162,7 @@ class Painter {
     // Top left, top right, bottom left, bottom right.
     private val uv = floats(floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f))
 
-    private fun quad(p: Int, target: Int, texture: Int, pos: FloatArray, matrix: FloatArray, chroma: Chroma?, alpha: Float = 1f) {
+    private fun quad(p: Int, target: Int, texture: Int, pos: FloatArray, matrix: FloatArray, chroma: Chroma?, alpha: Float = 1f, glow: Float = 0f, shine: Float = -1f) {
         GLES20.glUseProgram(p)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(target, texture)
@@ -153,6 +170,8 @@ class Painter {
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(p, "uTexMatrix"), 1, false, matrix, 0)
         fun f(name: String, v: Float) = GLES20.glUniform1f(GLES20.glGetUniformLocation(p, name), v)
         f("uAlpha", alpha)
+        f("uGlow", glow)
+        f("uShine", shine)
         f("uKeyOn", if (chroma?.enabled == true) 1f else 0f)
         if (chroma != null) {
             f("uSimilarity", chroma.similarity)
@@ -219,7 +238,7 @@ class Painter {
         quad(
             if (isVideo) video else image,
             if (isVideo) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D,
-            texture, pos, matrix, layer.chroma, layer.alpha,
+            texture, pos, matrix, layer.chroma, layer.alpha, layer.glow, layer.shine,
         )
         GLES20.glDisable(GLES20.GL_BLEND)
     }

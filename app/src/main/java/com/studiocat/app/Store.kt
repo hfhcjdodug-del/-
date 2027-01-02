@@ -62,7 +62,7 @@ class Store(private val context: Context) {
                     .put("similarity", it.chroma.similarity.toDouble())
                     .put("smoothness", it.chroma.smoothness.toDouble())
                     .put("spill", it.chroma.spill.toDouble())
-                    .put("entrance", it.entrance.name).put("from", it.fromMs)
+                    .put("entrance", it.entrance.name).put("exit", it.exit.name).put("from", it.fromMs)
                     .put("path", JSONArray().also { a ->
                         it.path.forEach { k -> a.put(JSONArray().put(k.t).put(k.x.toDouble()).put(k.y.toDouble()).put(k.scale.toDouble()).put(k.rotation.toDouble())) }
                     }),
@@ -122,6 +122,7 @@ class Store(private val context: Context) {
                     }
                 }.orEmpty(),
                 Entrance.valueOf(o.optString("entrance", "NONE")), o.optLong("from"),
+                exit = Entrance.valueOf(o.optString("exit", "NONE")),
             )
         }
         val m = json.optJSONArray("audios") ?: JSONArray()

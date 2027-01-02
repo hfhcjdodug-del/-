@@ -252,7 +252,7 @@ fun ClipFxPanel(project: Project, index: Int, busy: Boolean, onChange: (Project)
     val clip = project.clips.getOrNull(index) ?: return
     fun set(c: Clip) = onChange(project.copy(clips = project.clips.toMutableList().also { it[index] = c }))
     Text("مؤثرات المقطع ${index + 1}")
-    Chips("دخولية", Entrance.entries, clip.entrance, { it.label }, busy) { set(clip.copy(entrance = it)) }
+    Chips("دخولية", Entrance.entries.filter { !it.layerOnly }, clip.entrance, { it.label }, busy) { set(clip.copy(entrance = it)) }
     Chips("فلتر", ClipFilter.entries, clip.filter, { it.label }, busy) { set(clip.copy(filter = it)) }
     Chips("تأثير", ClipEffect.entries, clip.effect, { it.label }, busy) { set(clip.copy(effect = it)) }
     TextButton(
@@ -353,6 +353,7 @@ fun LayerPanel(
         control("نعومة الحواف", chroma.smoothness, 0.4f) { chroma.copy(smoothness = it) }
         control("إزالة انعكاس اللون", chroma.spill, 0.4f) { chroma.copy(spill = it) }
     }
-    Chips("دخولية", Entrance.entries, layer.entrance, { it.label }, busy) { set(layer.copy(entrance = it)) }
+    Chips("مؤثر الظهور", Entrance.entries, layer.entrance, { it.label }, busy) { set(layer.copy(entrance = it)) }
+    Chips("مؤثر الخروج", Entrance.entries, layer.exit, { it.label }, busy) { set(layer.copy(exit = it)) }
 
 }

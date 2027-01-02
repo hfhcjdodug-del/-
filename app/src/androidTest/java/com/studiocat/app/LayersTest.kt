@@ -633,6 +633,50 @@ class LayersTest {
         }
     }
 
+    @Test fun arrowsMoveTheLayerAndStepTheVideo() {
+        val store = Store(context)
+        val created = store.create("arrow-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            image(File(store.dir(created.id), "red.png"), Color.RED)
+            val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 3_000)
+            val layer = Layer("l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 3_000, scale = 0.3f)
+            store.save(created.copy(clips = listOf(clip), layers = listOf(layer)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("arrow-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.onNodeWithText("⇆ طبقة 1").performClick()
+            settle()
+            compose.onNodeWithTag("key").performClick()
+            settle()
+            compose.onNodeWithTag("frame-forward").performTouchInput { click() }
+            settle()
+            compose.onNodeWithTag("right").performTouchInput { click() }
+            settle()
+            settle()
+            val path = store.load(created.id)!!.layers[0].path
+            assertTrue("path is $path", path.size == 2 && path[1].t == FRAME_MS && path[1].x > path[0].x)
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    /** The light effects need their own shader code, so draw them on a real device. */
+    @Test fun exportDrawsTheAppearingEffects() {
+        val dir = File(context.cacheDir, "fxtest").apply { mkdirs() }
+        image(File(dir, "blue.png"), Color.BLUE)
+        image(File(dir, "red.png"), Color.RED)
+        val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 3_000)
+        val layer = Layer(
+            "l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 3_000, scale = 0.5f,
+            entrance = Entrance.FLASH, exit = Entrance.SHINE,
+        )
+        val out = export(Project("p", "t", listOf(clip), listOf(layer)), dir, "fx.mp4")
+        pixel(out, 1_500, 320, 180).let { assertTrue("between the effects: ${name(it)}", isRed(it)) }
+        pixel(out, 200, 320, 180).let { assertTrue("flashing: ${name(it)}", Color.green(it) > 60) }
+    }
+
     private fun settle() = repeat(15) {
         compose.mainClock.advanceTimeBy(100)
         Thread.sleep(100)

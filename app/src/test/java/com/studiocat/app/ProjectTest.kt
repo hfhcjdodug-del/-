@@ -49,12 +49,25 @@ class ProjectTest {
         val two = one.place(1_500, 0.9f, 0.5f, 0.6f, 0f)
         assertEquals(listOf(0L, 500L), two.path.map { it.t })
         // Close to a keyframe changes it instead of adding one.
-        assertEquals(listOf(0L, 500L), two.place(1_530, 0.8f, 0.5f, 0.6f, 0f).path.map { it.t })
+        assertEquals(listOf(0L, 500L), two.place(1_510, 0.8f, 0.5f, 0.6f, 0f).path.map { it.t })
         assertEquals(listOf(0L), two.toggleKey(1_500).path.map { it.t })
         // Removing the last one keeps the layer where it was.
         val none = two.toggleKey(1_000).toggleKey(1_500)
         assertEquals(0, none.path.size)
         assertEquals(0.9f, none.x, 0.001f)
+    }
+
+    @Test fun oneFrameLaterIsANewKeyframe() {
+        val one = still.toggleKey(1_000)
+        assertEquals(2, one.place(1_000 + FRAME_MS, 0.6f, 0.5f, 0.6f, 0f).path.size)
+    }
+
+    @Test fun layerAppearsAndLeavesWithItsEffects() {
+        val layer = still.copy(entrance = Entrance.FLASH, exit = Entrance.FADE)
+        assertEquals(1f, layer.posed(1_000).glow, 0.001f)
+        assertEquals(0f, layer.posed(2_000).glow, 0.001f)
+        assertEquals(1f, layer.posed(2_000).alpha, 0.001f)
+        assertEquals(0.5f, layer.posed(2_700).alpha, 0.001f)
     }
 
     @Test fun exportSizesFollowTheRatio() {
