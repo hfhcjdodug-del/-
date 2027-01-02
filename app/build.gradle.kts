@@ -10,8 +10,8 @@ android {
         applicationId = "com.studiocat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.9.5"
+        versionCode = 16
+        versionName = "0.9.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // A stuck test fails with its stack instead of hanging the whole run.
         testInstrumentationRunnerArguments["timeout_msec"] = "240000"

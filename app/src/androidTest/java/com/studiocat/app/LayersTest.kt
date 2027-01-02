@@ -518,6 +518,51 @@ class LayersTest {
         }
     }
 
+    /** Sideways, choosing a layer and recording its path must not make the video smaller. */
+    @Test fun trackingSidewaysKeepsTheVideoBig() {
+        val store = Store(context)
+        val created = store.create("side-key-test")
+        try {
+            image(File(store.dir(created.id), "blue.png"), Color.BLUE)
+            image(File(store.dir(created.id), "red.png"), Color.RED)
+            val clip = Clip("b", "blue.png", Kind.IMAGE, IMAGE_MAX_MS, 0, 3_000)
+            val layer = Layer("l", "red.png", Kind.IMAGE, 640, 360, IMAGE_MAX_MS, 0, 3_000, scale = 0.3f)
+            store.save(created.copy(clips = listOf(clip), layers = listOf(layer)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("side-key-test").performClick()
+            compose.mainClock.autoAdvance = false
+            settle()
+            compose.activityRule.scenario.onActivity {
+                it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            repeat(4) { settle() }
+            fun size() = compose.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow.size
+            val before = size()
+            compose.onNodeWithText("⇆ طبقة 1").performClick()
+            settle()
+            compose.onNodeWithTag("key").assertIsDisplayed().performClick()
+            settle()
+            compose.onNodeWithTag("preview").performTouchInput {
+                down(center)
+                repeat(8) { moveBy(Offset(10f, 0f)) }
+                up()
+            }
+            settle()
+            assertEquals(before, size())
+            assertEquals(1, store.load(created.id)!!.layers[0].path.size)
+            // The options are there when asked for, over the video rather than squeezing it.
+            compose.onNodeWithText("خيارات").assertIsDisplayed().performClick()
+            settle()
+            compose.onNodeWithText("الكروما").assertExists()
+            assertEquals(before, size())
+        } finally {
+            compose.activityRule.scenario.onActivity {
+                it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            store.delete(created.id)
+        }
+    }
+
     @Test fun aboutShowsTheDeveloper() {
         compose.onNodeWithTag("about").performClick()
         compose.onNodeWithText("مصطفى إيهاب علي", substring = true).assertExists()

@@ -85,6 +85,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
         onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
     }
+    var layerOptions by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedLayer) { layerOptions = false }
     var selectedAudio by remember { mutableStateOf<String?>(null) }
     val history = remember { History(initial) }
     var historyTick by remember { mutableIntStateOf(0) }
@@ -316,7 +318,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val hasClip = selected in project.clips.indices
 
     val trackedLayer = project.layer(selectedLayer)
-    val panelOpen = trackedLayer != null || project.audios.any { it.id == selectedAudio } || ((styling || trimming) && hasClip)
+    // Sideways, panels float over the video's side, so it never changes size. A layer's options open on request.
+    val panelOpen = if (trackedLayer != null) layerOptions else
+        project.audios.any { it.id == selectedAudio } || ((styling || trimming) && hasClip)
 
     // The same pieces are arranged one above the other when upright, and around the video when turned.
     @Composable
@@ -377,18 +381,22 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     }
 
     @Composable
-    fun KeyControls() {
+    fun KeyControls(upright: Boolean) {
         trackedLayer?.let { layer ->
-            // Keyframe controls; left to right like the timeline below them.
+            // Left to right like the timeline.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    val t = positionMs - layer.startMs
-                    val before = layer.path.lastOrNull { it.t < t - KEY_SNAP_MS }
-                    val after = layer.path.firstOrNull { it.t > t + KEY_SNAP_MS }
+                val t = positionMs - layer.startMs
+                val before = layer.path.lastOrNull { it.t < t - KEY_SNAP_MS }
+                val after = layer.path.firstOrNull { it.t > t + KEY_SNAP_MS }
+                @Composable
+                fun Previous() {
                     TextButton(
                         onClick = { before?.let { player.pause(); seekTimeline(layer.startMs + it.t) } },
                         enabled = !busy && before != null,
                     ) { Text("◀ ◆") }
+                }
+                @Composable
+                fun Toggle() {
                     FilledTonalButton(
                         onClick = {
                             player.pause()
@@ -399,10 +407,21 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                         enabled = !busy,
                         modifier = Modifier.testTag("key"),
                     ) { Text(if (layer.keyAt(positionMs) == null) "◇+ نقطة" else "◇− حذف النقطة") }
+                }
+                @Composable
+                fun Next() {
                     TextButton(
                         onClick = { after?.let { player.pause(); seekTimeline(layer.startMs + it.t) } },
                         enabled = !busy && after != null,
                     ) { Text("◆ ▶") }
+                }
+                if (upright) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { Previous(); Toggle(); Next() }
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Toggle()
+                        Row { Previous(); Next() }
+                    }
                 }
             }
         }
@@ -464,6 +483,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     picking = picking,
                     onPicking = { on ->
                         picking = on
+                        // The video must be free to be touched.
+                        if (on) layerOptions = false
                         val layer = project.layer(selectedLayer)
                         if (on && layer != null) {
                             player.pause()
@@ -567,23 +588,33 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             Column(Modifier.width(104.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                 BackButton()
                 ExportButton()
-                RatioChip()
+                if (trackedLayer == null) RatioChip()
                 Spacer(Modifier.weight(1f))
+                if (trackedLayer != null) {
+                    KeyControls(upright = false)
+                    TextButton(onClick = { layerOptions = !layerOptions }) { Text(if (layerOptions) "إغلاق" else "خيارات") }
+                }
                 PlayButton()
                 Text(ltr(time(positionMs)), style = MaterialTheme.typography.labelMedium)
-                Text(ltr(time(project.durationMs)), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                if (trackedLayer == null) {
+                    Text(ltr(time(project.durationMs)), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                }
                 Spacer(Modifier.weight(1f))
                 Row { UndoRedo() }
             }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                PreviewArea(Modifier.fillMaxWidth().weight(1f))
-                KeyControls()
-                Strip()
-                if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-            if (panelOpen) {
-                Box(Modifier.width(240.dp).fillMaxHeight()) {
-                    Panels(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                Column(Modifier.fillMaxSize()) {
+                    PreviewArea(Modifier.fillMaxWidth().weight(1f))
+                    Strip()
+                    if (importing || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                if (panelOpen) {
+                    Surface(
+                        Modifier.align(Alignment.CenterEnd).width(230.dp).fillMaxHeight(),
+                        color = Panel.copy(alpha = 0.95f),
+                    ) {
+                        Panels(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp))
+                    }
                 }
             }
             Column(
@@ -601,7 +632,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 ExportButton()
             }
             PreviewArea(Modifier.fillMaxWidth().weight(1f))
-            KeyControls()
+            KeyControls(upright = true)
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(ltr("${time(positionMs)} / ${time(project.durationMs)}"), Modifier.weight(1f))
                 PlayButton()

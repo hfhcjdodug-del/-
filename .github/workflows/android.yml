@@ -58,9 +58,9 @@ jobs:
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.9.5
+          TAG: v0.9.6
         run: |
           mv app-debug.apk "StudioCat-${TAG#v}.apk"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - إصلاح خروج التطبيق عند كثرة التقطيع"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "نسخة تجريبية - الفيديو يبقى كبير أثناء التتبع بالوضع العرضي"
           gh release upload "$TAG" "StudioCat-${TAG#v}.apk" -R "$GITHUB_REPOSITORY" --clobber
