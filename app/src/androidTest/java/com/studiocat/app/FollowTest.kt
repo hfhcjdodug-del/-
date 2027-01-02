@@ -65,8 +65,21 @@ class FollowTest {
             Project("p", "t", listOf(clip), listOf(arrow)), "a", { File(dir, it.file) },
             listOf(0.25f to 0.43f, 0.25f to 0.5f, 0.25f to 0.57f), 0, {},
         )
+        // What the tracker was given: where the red shirt is in every fifth picture.
+        var n = 0
+        val shirt = StringBuilder()
+        decode(video, 0, ms) { at, p ->
+            if (n++ % 5 == 0) {
+                var count = 0
+                var sumX = 0L
+                var sumY = 0L
+                for (i in p.cr.indices) if ((p.cr[i].toInt() and 255) > 190) { count++; sumX += i % p.width; sumY += i / p.width }
+                shirt.append("$at ${p.width}x${p.height} n$count x${sumX / maxOf(1, count)} y${sumY / maxOf(1, count)}; ")
+            }
+            true
+        }
         val path = result.layer.path.joinToString { "${it.t}:${"%.2f".format(it.x)},${"%.2f".format(it.y)}" }
-        assertNull("lost, path $path", result.lostAtMs)
+        assertNull("lost, shirt $shirt path $path", result.lostAtMs)
         val end = result.layer.at(1_800)
         // The arrow stays above the square: same sideways place, same height as before.
         assertTrue("x ${end.x}, path $path", abs(end.x - 0.70f) < 0.04f)

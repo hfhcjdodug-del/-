@@ -118,7 +118,7 @@ fun follow(
 }
 
 /** Decodes the video between [fromMs] and [toMs], upright and small, about 30 pictures a second. */
-private fun decode(file: File, fromMs: Long, toMs: Long, each: (Long, Picture) -> Boolean) {
+internal fun decode(file: File, fromMs: Long, toMs: Long, each: (Long, Picture) -> Boolean) {
     val rotation = MediaMetadataRetriever().let { r ->
         try {
             r.setDataSource(file.path)
