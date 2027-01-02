@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,8 @@ import java.io.File
 /** Clip player with the layers on top. Dragging and pinching move the selected layer. */
 @Composable
 fun Preview(
-    player: Player,
+    players: List<Player>,
+    active: Int,
     project: Project,
     fileOf: (Layer) -> File,
     positionMs: Long,
@@ -70,27 +72,39 @@ fun Preview(
                 Modifier.aspectRatio(project.ratio.width.toFloat() / project.ratio.height)
                     .clipToBounds().background(Color.Black),
             ) {
-                // A TextureView player (set in XML), so that it can be moved and coloured like the export.
-                AndroidView(
-                    factory = {
-                        (LayoutInflater.from(it).inflate(R.layout.player, null) as PlayerView)
-                            .apply { this.player = player }
-                    },
-                    onRelease = { it.player = null },
-                    update = { view -> view.show(project.clipAt(positionMs)?.let { (clip, t) -> clip.lookAt(t) }) },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // TextureView players (set in XML), so that they can be moved and coloured like the export.
+                players.forEachIndexed { n, player ->
+                    AndroidView(
+                        factory = {
+                            (LayoutInflater.from(it).inflate(R.layout.player, null) as PlayerView)
+                                .apply {
+                                    this.player = player
+                                    setKeepContentOnPlayerReset(true)
+                                }
+                        },
+                        onRelease = { it.player = null },
+                        update = { view ->
+                            view.show(project.clipAt(positionMs)?.let { (clip, t) -> clip.lookAt(t) })
+                            // The waiting one stays barely visible: a fully transparent view is not drawn,
+                            // and would have no picture ready when its turn comes.
+                            if (n != active) view.alpha = 0.004f
+                        },
+                        modifier = Modifier.zIndex(if (n == active) 1f else 0f).fillMaxSize(),
+                    )
+                }
                 AndroidView(
                     factory = { LayersView(it) },
                     update = { it.show(project.layers, fileOf, positionMs, playing) },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.zIndex(2f).fillMaxSize(),
                 )
                 val target = project.layer(selectedId)
                 if (picking && target != null) {
-                    Eyedropper(target, fileOfPicked(target), positionMs, { change(it) }, onPicked)
+                    Box(Modifier.zIndex(3f).fillMaxSize()) {
+                        Eyedropper(target, fileOfPicked(target), positionMs, { change(it) }, onPicked)
+                    }
                 } else {
                     Box(
-                        Modifier.fillMaxSize().testTag("preview").pointerInput(Unit) {
+                        Modifier.zIndex(3f).fillMaxSize().testTag("preview").pointerInput(Unit) {
                             detectTransformGestures { centroid, pan, zoom, rotation ->
                                 val l = current.layer(selected)
                                 if (l == null) {

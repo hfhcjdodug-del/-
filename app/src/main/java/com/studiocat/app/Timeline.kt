@@ -64,6 +64,8 @@ fun Timeline(
     /** A shorter strip, for the phone held sideways. */
     compact: Boolean = false,
     onAudio: (String) -> Unit = {},
+    /** The end of a layer's bar was dragged: its new length. */
+    onResizeLayer: (String, Long) -> Unit = { _, _ -> },
     onMoveAudio: (String, Long) -> Unit = { _, _ -> },
 ) {
     val clipHeight = if (compact) 38.dp else 56.dp
@@ -83,6 +85,7 @@ fun Timeline(
     val scrub by rememberUpdatedState(onScrub)
     val move by rememberUpdatedState(onMoveLayer)
     val tap by rememberUpdatedState(onClip)
+    val resize by rememberUpdatedState(onResizeLayer)
     val moveAudio by rememberUpdatedState(onMoveAudio)
     val current by rememberUpdatedState(project)
 
@@ -194,9 +197,32 @@ fun Timeline(
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 Text(
-                                    "⇆ طبقة ${i + 1}", Modifier.padding(horizontal = 8.dp),
+                                    "⇆ طبقة ${i + 1}", Modifier.padding(start = 8.dp, end = 26.dp),
                                     style = MaterialTheme.typography.labelSmall, maxLines = 1,
                                 )
+                                // The handle at the end: one finger drags it to make the layer longer or shorter.
+                                Box(
+                                    Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight()
+                                        .background(Color.White.copy(alpha = 0.85f))
+                                        .testTag("resize-$i")
+                                        .pointerInput(pxPerMs) {
+                                            var from = 0L
+                                            var moved = 0f
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    from = current.layer(layer.id)?.durationMs ?: 0
+                                                    moved = 0f
+                                                },
+                                            ) { change, dx ->
+                                                change.consume()
+                                                moved += dx
+                                                resize(layer.id, from + (moved / pxPerMs).toLong())
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("⟷", color = Color.Black, style = MaterialTheme.typography.labelSmall)
+                                }
                                 layer.path.forEach { key ->
                                     Box(
                                         Modifier.offset(x = length(key.t) - 4.dp).align(Alignment.BottomStart)

@@ -37,7 +37,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import kotlinx.coroutines.Dispatchers
@@ -92,9 +91,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     val history = remember { History(initial) }
     var historyTick by remember { mutableIntStateOf(0) }
 
-    val player = remember { previewPlayer(context) }
-    val timeline = remember { TimelinePlayer(player) }
-    DisposableEffect(Unit) { onDispose { player.release(); exporter?.cancel() } }
+    val timeline = remember { TimelinePlayer(previewPlayer(context), previewPlayer(context)) }
+    DisposableEffect(Unit) { onDispose { timeline.players.forEach { it.release() }; exporter?.cancel() } }
     val working = exporter != null || importJob != null
     DisposableEffect(working) {
         val window = (context as? ComponentActivity)?.window
@@ -125,9 +123,9 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     // Turning the phone makes new video views; seeking in place draws the frame on them.
     LaunchedEffect(landscape) {
         delay(400)
-        if (!timeline.playing && player.mediaItemCount > 0) player.seekTo(player.currentPosition)
+        if (!timeline.playing) timeline.players.forEach { if (it.mediaItemCount > 0) it.seekTo(it.currentPosition) }
     }
-    LaunchedEffect(project.videoVolume) { player.volume = project.videoVolume }
+    LaunchedEffect(project.videoVolume) { timeline.players.forEach { it.volume = project.videoVolume } }
     AudioPreview(project.audios, { store.media(project.id, it) }, positionMs, playing)
     val latest by rememberUpdatedState(project)
     DisposableEffect(Unit) { onDispose { store.save(latest) } }
@@ -138,10 +136,10 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     LaunchedEffect(playlist) {
         timeline.set(project.playlist, { store.media(project.id, it) }, positionMs)
     }
-    LaunchedEffect(player) {
+    LaunchedEffect(timeline) {
         while (true) {
             val wait = timeline.tick()
-            if (player.mediaItemCount > 0) {
+            if (timeline.player.mediaItemCount > 0) {
                 positionMs = timeline.positionMs
                 if (timeline.playing) selected = project.indexAt(positionMs)
                 playing = timeline.playing
@@ -278,7 +276,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     }
 
     fun startExport(quality: Quality) {
-        player.pause()
+        timeline.pause()
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
         progress = 0
         startedAt = SystemClock.elapsedRealtime()
@@ -367,7 +365,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         // The arrows lie over the preview, so the video keeps its size.
         Box(modifier) {
         Preview(
-            player, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
+            timeline.players, timeline.active, project, { store.media(project.id, it) }, positionMs, playing, selectedLayer,
             onTransform = { layer -> project = project.replace(layer) },
             picking = picking,
             onPicked = { picking = false },
@@ -415,7 +413,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 @Composable
                 fun Previous() {
                     TextButton(
-                        onClick = { before?.let { player.pause(); seekTimeline(layer.startMs + it.t) } },
+                        onClick = { before?.let { timeline.pause(); seekTimeline(layer.startMs + it.t) } },
                         enabled = !busy && before != null,
                     ) { Text("◀ ◆") }
                 }
@@ -423,7 +421,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 fun Toggle() {
                     FilledTonalButton(
                         onClick = {
-                            player.pause()
+                            timeline.pause()
                             val at = now()
                             if (layer.visibleAt(at)) {
                                 // Adding a point opens the fine arrows.
@@ -444,7 +442,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 @Composable
                 fun Next() {
                     TextButton(
-                        onClick = { after?.let { player.pause(); seekTimeline(layer.startMs + it.t) } },
+                        onClick = { after?.let { timeline.pause(); seekTimeline(layer.startMs + it.t) } },
                         enabled = !busy && after != null,
                     ) { Text("◆ ▶") }
                 }
@@ -466,15 +464,15 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         Timeline(
             project, { store.media(project.id, it) }, positionMs, selected, selectedLayer,
             compact = landscape,
-            onScrub = { player.pause(); seekTimeline(it) },
+            onScrub = { timeline.pause(); seekTimeline(it) },
             // Lets the player draw frames while seeks keep arriving.
-            onScrubbing = { player.setScrubbingModeEnabled(it) },
+            onScrubbing = { on -> timeline.players.forEach { it.setScrubbingModeEnabled(on) } },
             onClip = { i, at ->
                 selectLayer(null)
                 // Choosing the clip under the playhead leaves it where it is.
                 val from = project.offsetOf(i)
                 if (positionMs >= from && positionMs < from + project.clips[i].durationMs) selected = i else {
-                    player.pause()
+                    timeline.pause()
                     seekTimeline(from + at)
                 }
             },
@@ -492,6 +490,16 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     selectedLayer = null
                     selectedAudio = id
                     project = project.replace(track.copy(startMs = start))
+                }
+            },
+            onResizeLayer = { id, duration ->
+                if (id != selectedLayer) selectLayer(id)
+                val layer = project.layer(id)
+                if (layer != null && !busy) {
+                    // A video cannot be shown for longer than its file; nothing goes past the last clip.
+                    val file = if (layer.kind == Kind.VIDEO) layer.sourceMs - layer.fromMs else Long.MAX_VALUE
+                    val most = minOf(file, project.durationMs - layer.startMs).coerceAtLeast(MIN_CLIP_MS)
+                    project = project.replace(layer.copy(durationMs = duration.coerceIn(MIN_CLIP_MS, most)))
                 }
             },
             onMoveLayer = { id, start ->
@@ -521,7 +529,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                         if (on) layerOptions = false
                         val layer = project.layer(selectedLayer)
                         if (on && layer != null) {
-                            player.pause()
+                            timeline.pause()
                             // The layer must be on screen to be touched.
                             if (!layer.visibleAt(positionMs)) seekTimeline(layer.startMs)
                         }
@@ -568,7 +576,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             Tool(Icons.add, "استيراد", !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
             val song = selectedAudio?.takeIf { id -> project.audios.any { it.id == id } }
             Tool(Icons.split, "تقسيم", !busy && (hasClip || trackedLayer != null || song != null)) {
-                player.pause()
+                timeline.pause()
                 val newId = UUID.randomUUID().toString()
                 val layerId = selectedLayer
                 val at = now()

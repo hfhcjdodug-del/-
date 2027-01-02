@@ -3,23 +3,36 @@
 package com.studiocat.app
 
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
 
 /**
- * Plays the cuts of a timeline with a player that only ever holds ONE file. The player is not given the
+ * Plays the cuts of a timeline with players that only ever hold ONE file each. A player is not given the
  * list of pieces: with hundreds of them it ran out of memory and crashed inside its own playlist code.
- * Instead the whole file is open, and at the end of a piece we jump to where the next one begins.
+ * While one player shows a piece, the other one opens the next piece and waits on its first frame, and
+ * at the cut they change places. Opening or seeking at the cut itself showed a black screen.
  * Call everything on the main thread.
  */
-class TimelinePlayer(val player: ExoPlayer) {
+class TimelinePlayer(first: ExoPlayer, second: ExoPlayer) {
+    val players = listOf(first, second)
+    /** Which of [players] is on screen. Compose redraws the preview when it changes. */
+    var active by mutableIntStateOf(0)
+        private set
+    val player: ExoPlayer get() = players[active]
+    private val spare: ExoPlayer get() = players[1 - active]
+
     private var pieces: List<Clip> = emptyList()
     private var starts = LongArray(1)
     private var fileOf: (Clip) -> File = { File(it.file) }
     private var index = 0
-    private var loaded: Any? = null
+    private val loaded = arrayOfNulls<Any>(2)
+    /** The piece the spare player is waiting on, or -1. */
+    private var ready = -1
 
     /** Wants to play; stays true while the next file is being opened. */
     val playing: Boolean get() = player.playWhenReady && pieces.isNotEmpty()
@@ -35,12 +48,12 @@ class TimelinePlayer(val player: ExoPlayer) {
     fun set(playlist: List<Clip>, files: (Clip) -> File, atMs: Long) {
         pieces = playlist
         fileOf = files
+        ready = -1
         starts = LongArray(pieces.size + 1)
         pieces.forEachIndexed { i, c -> starts[i + 1] = starts[i] + c.durationMs }
         if (pieces.isEmpty()) {
-            player.playWhenReady = false
-            player.clearMediaItems()
-            loaded = null
+            players.forEach { it.playWhenReady = false; it.clearMediaItems() }
+            loaded.fill(null)
         } else {
             seek(atMs.coerceIn(0, maxOf(0, starts.last() - 1)))
         }
@@ -59,20 +72,40 @@ class TimelinePlayer(val player: ExoPlayer) {
 
     private fun show(i: Int, inside: Long) {
         index = i
-        val piece = pieces[i]
+        open(active, pieces[i], inside)
+    }
+
+    /** Puts [piece] into player [n]; a file that is already open there is only sought. */
+    private fun open(n: Int, piece: Clip, inside: Long) {
         val file = fileOf(piece)
         val image = piece.kind == Kind.IMAGE
         val wanted: Any = if (image) file to piece.durationMs else file
         val position = if (image) inside else piece.startMs + inside
-        if (wanted == loaded) {
-            player.seekTo(position)
+        val target = players[n]
+        if (wanted == loaded[n]) {
+            target.seekTo(position)
         } else {
-            loaded = wanted
+            loaded[n] = wanted
             val item = MediaItem.Builder().setUri(Uri.fromFile(file))
             if (image) item.setImageDurationMs(piece.durationMs)
-            player.setMediaItem(item.build(), position)
-            player.prepare()
+            target.setMediaItem(item.build(), position)
+            target.prepare()
         }
+    }
+
+    /** Goes on to the next piece, on the spare player if it already has it. */
+    private fun advance() {
+        val next = index + 1
+        if (ready != next || spare.playbackState != Player.STATE_READY) {
+            show(next, 0)
+            return
+        }
+        val old = player
+        spare.playWhenReady = true
+        old.playWhenReady = false
+        active = 1 - active
+        index = next
+        ready = -1
     }
 
     fun play() {
@@ -81,7 +114,7 @@ class TimelinePlayer(val player: ExoPlayer) {
         player.play()
     }
 
-    fun pause() = player.pause()
+    fun pause() = players.forEach { it.pause() }
 
     /** Moves on when the current piece is over. Returns how soon to look again. */
     fun tick(): Long {
@@ -90,8 +123,16 @@ class TimelinePlayer(val player: ExoPlayer) {
         val inside = if (piece.kind == Kind.IMAGE) player.currentPosition else player.currentPosition - piece.startMs
         val left = piece.durationMs - inside
         val ended = player.playbackState == Player.STATE_ENDED
-        if (left > 8 && !ended) return left.coerceIn(8, IDLE_MS)
-        if (index < pieces.lastIndex) show(index + 1, 0) else {
+        if (left > 8 && !ended) {
+            // Not in the first moments after a change, while the spare may still be on screen.
+            if (inside > PREPARE_AFTER_MS && index < pieces.lastIndex && ready != index + 1) {
+                ready = index + 1
+                spare.playWhenReady = false
+                open(1 - active, pieces[ready], 0)
+            }
+            return left.coerceIn(8, IDLE_MS)
+        }
+        if (index < pieces.lastIndex) advance() else {
             player.pause()
             if (!ended) player.seekTo(if (piece.kind == Kind.IMAGE) piece.durationMs else piece.endMs)
         }
@@ -101,5 +142,6 @@ class TimelinePlayer(val player: ExoPlayer) {
     private companion object {
         const val IDLE_MS = 33L
         const val END_MS = 40L
+        const val PREPARE_AFTER_MS = 100L
     }
 }
