@@ -74,9 +74,18 @@ class FollowTest {
                 var sumX = 0L
                 var sumY = 0L
                 for (i in p.cr.indices) if ((p.cr[i].toInt() and 255) > 190) { count++; sumX += i % p.width; sumY += i / p.width }
+                val top = p.cr.maxOf { it.toInt() and 255 }
+                var light = 0
+                var lx = 0L
+                for (i in p.y.indices) if ((p.y[i].toInt() and 255) < 40) { light++; lx += i % p.width }
+                shirt.append("maxCr$top dark$light@${lx / maxOf(1, light)} ")
                 shirt.append("$at ${p.width}x${p.height} n$count x${sumX / maxOf(1, count)} y${sumY / maxOf(1, count)}; ")
             }
             true
+        }
+        for (at in listOf(0L, 200L, 500L, 800L, 1_200L)) {
+            val x = (640 * (0.25 + 0.5 * at / 2_000)).toInt()
+            shirt.append("[frameAt $at: #%06X] ".format(frameAt(video, at).getPixel(x, 177) and 0xFFFFFF))
         }
         val path = result.layer.path.joinToString { "${it.t}:${"%.2f".format(it.x)},${"%.2f".format(it.y)}" }
         assertNull("lost, shirt $shirt path $path", result.lostAtMs)
