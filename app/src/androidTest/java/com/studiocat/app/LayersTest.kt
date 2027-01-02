@@ -60,15 +60,7 @@ class LayersTest {
         return out
     }
 
-    private fun pixel(video: File, ms: Long, x: Int, y: Int): Int {
-        val r = MediaMetadataRetriever()
-        return try {
-            r.setDataSource(video.path)
-            r.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!.getPixel(x, y)
-        } finally {
-            r.release()
-        }
-    }
+    private fun pixel(video: File, ms: Long, x: Int, y: Int): Int = frameAt(video, ms).getPixel(x, y)
 
     private fun isRed(c: Int) = Color.red(c) > 170 && Color.green(c) < 90 && Color.blue(c) < 90
     private fun isBlue(c: Int) = Color.blue(c) > 170 && Color.red(c) < 90 && Color.green(c) < 90

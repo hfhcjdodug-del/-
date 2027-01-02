@@ -2,8 +2,6 @@ package com.studiocat.app
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import androidx.media3.transformer.ExportException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,11 +53,8 @@ class ExportTest {
         val second = run(Project("p", "t", listOf(video, blue)), "second.mp4")
         assertEquals(3_000.0, videoDurationMs(second).toDouble(), 300.0)
 
-        val r = MediaMetadataRetriever()
-        r.setDataSource(context, Uri.fromFile(second))
-        val start = r.getFrameAtTime(200_000, MediaMetadataRetriever.OPTION_CLOSEST)!!.getPixel(320, 180)
-        val end = r.getFrameAtTime(2_700_000, MediaMetadataRetriever.OPTION_CLOSEST)!!.getPixel(320, 180)
-        r.release()
+        val start = frameAt(second, 200).getPixel(320, 180)
+        val end = frameAt(second, 2_700).getPixel(320, 180)
         assertTrue("first frames should be red", Color.red(start) > 180 && Color.blue(start) < 80)
         assertTrue("last frames should be blue", Color.blue(end) > 180 && Color.red(end) < 80)
     }
