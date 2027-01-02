@@ -8,10 +8,10 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.studiocat.app"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.10.0"
+        versionCode = 18
+        versionName = "0.10.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // A stuck test fails with its stack instead of hanging the whole run.
         testInstrumentationRunnerArguments["timeout_msec"] = "240000"
@@ -19,6 +19,11 @@ android {
     // A fixed test key so each build installs over the previous one. Use a private key for a store release.
     signingConfigs {
         getByName("debug") { storeFile = rootProject.file("test-signing.jks") }
+    }
+    // Stops the build on a call that does not exist on the oldest Android supported.
+    lint {
+        checkOnly += "NewApi"
+        abortOnError = true
     }
     buildFeatures {
         buildConfig = true
