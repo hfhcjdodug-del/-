@@ -102,7 +102,8 @@ suspend fun shrink(context: Context, uri: Uri, size: Pair<Int, Int>, side: Int, 
 fun timeLeft(percent: Int, elapsedMs: Long): String {
     if (percent < 2 || elapsedMs < 2_000) return "دنحسب الوقت الباقي…"
     val seconds = (elapsedMs * (100 - percent) / percent / 1000).coerceAtLeast(1)
-    val left = if (seconds < 60) "$seconds ثانية" else "${seconds / 60} دقيقة و ${seconds % 60} ثانية"
+    val left = if (seconds >= 3600) "${seconds / 3600} ساعة و ${seconds % 3600 / 60} دقيقة" else
+        if (seconds < 60) "$seconds ثانية" else "${seconds / 60} دقيقة و ${seconds % 60} ثانية"
     return "باقي تقريباً $left"
 }
 

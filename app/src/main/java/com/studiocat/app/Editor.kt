@@ -109,7 +109,11 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
     DisposableEffect(working) {
         val window = (context as? ComponentActivity)?.window
         if (working) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        if (working) WorkService.start(context.applicationContext)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (working) WorkService.stop(context.applicationContext)
+        }
     }
 
     fun update(p: Project) {
@@ -350,8 +354,15 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 { store.media(project.id, it) },
             )
             savedSize = ""
+            val need = spaceForExport(width, height, project.durationMs)
+            val free = context.cacheDir.usableSpace
+            if (free < need) {
+                message = "ماكو مساحة كافية للتصدير: يحتاج " + ltr(size(need)) + " والفاضي " + ltr(size(free)) +
+                    ". فرّغ مساحة أو اختار جودة أقل."
+                return
+            }
             exporter = export(
-                context.applicationContext, comp, out, bitrateFor(width, height),
+                context.applicationContext, comp, out, bitrateFor(width, height, project.durationMs),
                 onSize = { w, h -> savedSize = "\n" + ltr("$w × $h") },
             ) { error ->
                 exporter = null
@@ -793,7 +804,10 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                             Text(q.label)
                             if (side != null) {
                                 val (w, h) = canvasSize(project.ratio, side)
-                                Text(ltr("$w × $h"), style = MaterialTheme.typography.bodySmall, color = Accent)
+                                Text(
+                                    ltr("$w × $h · ≈ " + size(exportBytes(w, h, project.durationMs))),
+                                    style = MaterialTheme.typography.bodySmall, color = Accent,
+                                )
                             }
                         }
                     }
@@ -847,7 +861,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                     LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
                     Text(timeLeft(progress, SystemClock.elapsedRealtime() - startedAt))
-                    Text("خلي التطبيق مفتوح لحد ما يخلص", style = MaterialTheme.typography.bodySmall)
+                    Text("المقاطع الطويلة تاخذ وقت، خلي التلفون على الشاحن ولا تسد التطبيق", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { exporter?.cancel(); exporter = null }) { Text("إلغاء") } },

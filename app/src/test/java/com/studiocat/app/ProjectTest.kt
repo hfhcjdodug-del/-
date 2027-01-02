@@ -1,6 +1,7 @@
 package com.studiocat.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectTest {
@@ -154,5 +155,13 @@ class ProjectTest {
         val q = p.remove(10)
         assertEquals(2, q.playlist.size)
         assertEquals(11_000L, q.playlist[1].startMs)
+    }
+
+    @Test fun longVideosFitInOneFile() {
+        val threeHours = 3 * 3_600_000L
+        assertTrue(exportBytes(3840, 2160, threeHours) < 3_800_000_000L)
+        assertEquals(bitrateFor(1280, 720), bitrateFor(1280, 720, 60_000))
+        assertEquals("1:30:05.0", time(5_405_000))
+        assertEquals("59:59.9", time(3_599_900))
     }
 }

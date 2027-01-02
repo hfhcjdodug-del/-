@@ -120,7 +120,13 @@ private fun App() {
     }
 }
 
-fun time(ms: Long) = "%d:%02d.%d".format(java.util.Locale.US, ms / 60000, ms / 1000 % 60, ms / 100 % 10)
+fun time(ms: Long): String =
+    if (ms < 3_600_000) "%d:%02d.%d".format(java.util.Locale.US, ms / 60000, ms / 1000 % 60, ms / 100 % 10)
+    else "%d:%02d:%02d.%d".format(java.util.Locale.US, ms / 3_600_000, ms / 60000 % 60, ms / 1000 % 60, ms / 100 % 10)
+
+fun size(bytes: Long): String =
+    if (bytes >= 1_000_000_000) "%.1f GB".format(java.util.Locale.US, bytes / 1e9)
+    else "${maxOf(1, bytes / 1_000_000)} MB"
 
 /** Keeps "a / b" and "a - b" in left to right order inside Arabic text. */
 fun ltr(s: String) = "\u2066$s\u2069"

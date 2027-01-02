@@ -31,8 +31,8 @@ class LongVideoTest {
     private val context = instrumentation.targetContext
 
     /** Read through the shell, because the app itself may not open files there. */
-    private fun fetch(to: File) {
-        val pipe = instrumentation.uiAutomation.executeShellCommand("cat /data/local/tmp/long.mp4")
+    private fun fetch(to: File, name: String = "long.mp4") {
+        val pipe = instrumentation.uiAutomation.executeShellCommand("cat /data/local/tmp/$name")
         ParcelFileDescriptor.AutoCloseInputStream(pipe).use { input -> to.outputStream().use { input.copyTo(it) } }
     }
 
@@ -117,6 +117,74 @@ class LongVideoTest {
             compose.onNodeWithTag("preview").assertIsDisplayed()
             assertTrue("cut again", store.load(created.id)!!.clips.size >= clips.size)
             android.util.Log.i("TestRunner", "pieces test: ${store.load(created.id)!!.clips.size} clips, still running")
+        } finally {
+            store.delete(created.id)
+        }
+    }
+
+    /** Ninety minutes: the timeline at its widest, things placed near the end, and an export from there. */
+    @Test fun editorHandlesAnHourAndAHalf() {
+        val store = Store(context)
+        val created = store.create("hours-test")
+        try {
+            val file = File(store.dir(created.id), "hours.mp4")
+            fetch(file, "hours.mp4")
+            assumeTrue("no 90 minute video on this device", file.length() > 1_000_000)
+            val ms = videoDurationMs(file)
+            assertTrue("duration $ms", ms > 5_300_000)
+            val end = 5_300_000L
+            val bitmap = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888)
+            File(store.dir(created.id), "dot.png").outputStream().use {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+            val clips = listOf(Clip("a", file.name, Kind.VIDEO, ms, 0, end), Clip("b", file.name, Kind.VIDEO, ms, end, ms))
+            val late = Layer("l", "dot.png", Kind.IMAGE, 64, 36, IMAGE_MAX_MS, end, 5_000)
+            store.save(created.copy(clips = clips, layers = listOf(late)))
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("hours-test").performClick()
+            compose.mainClock.autoAdvance = false
+            run(8)
+            // Fingers apart, as far as the timeline goes.
+            repeat(3) {
+                compose.onNodeWithTag("timeline").performTouchInput {
+                    down(0, center + androidx.compose.ui.geometry.Offset(-width * 0.05f, 0f))
+                    down(1, center + androidx.compose.ui.geometry.Offset(width * 0.05f, 0f))
+                    repeat(8) {
+                        moveBy(0, androidx.compose.ui.geometry.Offset(-width * 0.05f, 0f))
+                        moveBy(1, androidx.compose.ui.geometry.Offset(width * 0.05f, 0f))
+                    }
+                    up(0)
+                    up(1)
+                }
+                run(2)
+            }
+            repeat(4) {
+                compose.onNodeWithTag("timeline").performTouchInput { swipeLeft() }
+                run(2)
+            }
+            compose.onNodeWithContentDescription("تشغيل").performClick()
+            run(15)
+            compose.onNodeWithContentDescription("إيقاف").performClick()
+            run(2)
+            compose.onNodeWithText("تقسيم").performClick()
+            run(3)
+            compose.onNodeWithTag("preview").assertIsDisplayed()
+            assertEquals(3, store.load(created.id)!!.clips.size)
+
+            // Three seconds from past the 88th minute come out as a real file.
+            val out = File(context.cacheDir, "end.mp4").apply { delete() }
+            val done = java.util.concurrent.CountDownLatch(1)
+            var failed: Throwable? = null
+            instrumentation.runOnMainSync {
+                val tail = Project("p", "t", listOf(Clip("v", file.name, Kind.VIDEO, ms, end, end + 3_000)))
+                export(context, composition(tail, { file }, 640, 360), out) {
+                    failed = it
+                    done.countDown()
+                }
+            }
+            assertTrue(done.await(3, java.util.concurrent.TimeUnit.MINUTES))
+            assertEquals(null, failed)
+            assertTrue("length ${videoDurationMs(out)}", videoDurationMs(out) in 2_500..3_600)
         } finally {
             store.delete(created.id)
         }

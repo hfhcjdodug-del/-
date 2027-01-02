@@ -206,8 +206,24 @@ fun canvasSize(ratio: Ratio, side: Int): Pair<Int, Int> {
     return even(ratio.width) to even(ratio.height)
 }
 
-fun bitrateFor(width: Int, height: Int): Int =
-    (width.toLong() * height * 30 * 14 / 100).coerceIn(4_000_000L, 60_000_000L).toInt()
+/** An MP4 past 4 GB cannot be written on many phones, so long videos are given fewer bits a second. */
+private const val MOST_FILE_BYTES = 3_700_000_000L
+private const val SOUND_BITRATE = 128_000L
+
+fun bitrateFor(width: Int, height: Int, durationMs: Long = 0): Int {
+    val wanted = (width.toLong() * height * 30 * 14 / 100).coerceIn(4_000_000L, 60_000_000L)
+    if (durationMs <= 0) return wanted.toInt()
+    val fits = MOST_FILE_BYTES * 8 * 1000 / durationMs - SOUND_BITRATE
+    return minOf(wanted, fits).coerceAtLeast(1_000_000L).toInt()
+}
+
+/** About how large the exported file will be. */
+fun exportBytes(width: Int, height: Int, durationMs: Long): Long =
+    (bitrateFor(width, height, durationMs) + SOUND_BITRATE) * durationMs / 8000
+
+/** The file is written inside the app and then copied to the gallery, so both must fit at once. */
+fun spaceForExport(width: Int, height: Int, durationMs: Long): Long =
+    exportBytes(width, height, durationMs) * 2 + 200L * 1024 * 1024
 
 /** Music placed at [startMs] on the timeline, playing the part of the file from [fromMs] to [toMs]. */
 data class AudioTrack(

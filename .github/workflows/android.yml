@@ -45,12 +45,15 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=24 -f lavfi -i sine=frequency=440 -t 1200 \
             -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 3M -maxrate 3M -bufsize 6M -g 48 -c:a aac -b:a 96k /tmp/long.mp4
           ls -l /tmp/long.mp4
+          # Ninety minutes, small, for what depends on length rather than size.
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sine=frequency=330 -t 5400 \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 300k -maxrate 300k -bufsize 600k -g 48 -c:a aac -b:a 48k /tmp/hours.mp4
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}
           arch: x86_64
           disk-size: 6000M
-          script: adb push /tmp/long.mp4 /data/local/tmp/long.mp4 && (adb logcat -s TestRunner:I AndroidRuntime:E &) ; ./gradlew connectedDebugAndroidTest --stacktrace && adb logcat -d -s SvgaPerf || { find app/build/outputs/androidTest-results -name '*.xml' -exec grep -A25 '<failure' {} + ; adb logcat -d -s AndroidRuntime:E ExoPlayerImpl:E TransformerInternal:E | tail -60; exit 1; }
+          script: adb push /tmp/long.mp4 /data/local/tmp/long.mp4 && adb push /tmp/hours.mp4 /data/local/tmp/hours.mp4 && (adb logcat -s TestRunner:I AndroidRuntime:E &) ; ./gradlew connectedDebugAndroidTest --stacktrace && adb logcat -d -s SvgaPerf || { find app/build/outputs/androidTest-results -name '*.xml' -exec grep -A25 '<failure' {} + ; adb logcat -d -s AndroidRuntime:E ExoPlayerImpl:E TransformerInternal:E | tail -60; exit 1; }
   release:
     needs: [build, device-test]
     runs-on: ubuntu-latest
@@ -62,9 +65,9 @@ jobs:
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.12.0
+          TAG: v0.13.0
         run: |
           mv app-debug.apk "StudioCat-${TAG#v}.apk"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "تتبع ذكي، تقطيع وتكرار التركيبات، تأكيد الخروج، انبثاق فخم، وتحمّل تركيبات أكثر"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "دعم المقاطع الأطول من ساعة: وقت بالساعات، حجم التصدير المتوقع، فحص المساحة، والعمل يستمر بالخلفية"
           gh release upload "$TAG" "StudioCat-${TAG#v}.apk" -R "$GITHUB_REPOSITORY" --clobber
