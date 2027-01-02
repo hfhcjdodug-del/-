@@ -82,6 +82,10 @@ data class Layer(
     /** Like [alpha], only set on the drawn copy. */
     val glow: Float = 0f,
     val shine: Float = -1f,
+    /** The path was made by following a person, [followX], [followY] away from them. */
+    val tracked: Boolean = false,
+    val followX: Float = 0f,
+    val followY: Float = 0f,
 ) {
     /** The layer as drawn at [ms]: its place plus the appearing and leaving animations. */
     fun posed(ms: Long): Layer {
@@ -125,9 +129,25 @@ data class Layer(
     }
 
     /** Places the layer at [ms]. Once it has a keyframe, placing it at a new time adds another. */
-    fun place(ms: Long, x: Float, y: Float, scale: Float, rotation: Float): Layer =
-        if (path.isEmpty()) copy(x = x, y = y, scale = scale, rotation = rotation)
-        else withKey(ms, x, y, scale, rotation)
+    fun place(ms: Long, x: Float, y: Float, scale: Float, rotation: Float): Layer = when {
+        path.isEmpty() -> copy(x = x, y = y, scale = scale, rotation = rotation)
+        tracked -> {
+            // A followed layer is moved as a whole: it keeps following, from its new place.
+            val seen = at(ms)
+            shifted(x - seen.x, y - seen.y, scale / seen.scale, rotation - seen.rotation)
+        }
+        else -> withKey(ms, x, y, scale, rotation)
+    }
+
+    /** The layer and its whole path moved, sized and turned. */
+    fun shifted(dx: Float, dy: Float, by: Float = 1f, turn: Float = 0f): Layer = copy(
+        x = x + dx, y = y + dy, scale = scale * by, rotation = rotation + turn,
+        followX = followX + dx, followY = followY + dy,
+        path = path.map { it.copy(x = it.x + dx, y = it.y + dy, scale = it.scale * by, rotation = it.rotation + turn) },
+    )
+
+    /** Forgets the path, leaving the layer where it is seen at [ms]. */
+    fun still(ms: Long): Layer = at(ms).copy(path = emptyList(), tracked = false, followX = 0f, followY = 0f)
 
     /** Adds a keyframe at [ms], or removes the one that is there. */
     fun toggleKey(ms: Long): Layer {
@@ -335,6 +355,14 @@ data class Project(
             entrance = Entrance.NONE, fromMs = if (l.kind == Kind.IMAGE) 0 else l.fromMs + cut,
         )
         return copy(layers = layers.flatMap { if (it.id == id) listOf(first, second) else listOf(it) })
+    }
+
+    /** A copy of a layer, drawn above it: moved a little aside, or at [atMs] on the timeline in the same place. */
+    fun duplicateLayer(id: String, newId: String, atMs: Long? = null): Project {
+        val l = layer(id) ?: return this
+        val copy = if (atMs == null) l.shifted(0.06f, 0.06f).copy(id = newId) else
+            l.copy(id = newId, startMs = atMs.coerceIn(0, maxOf(0, durationMs - MIN_CLIP_MS)))
+        return copy(layers = layers.flatMap { if (it.id == id) listOf(it, copy) else listOf(it) })
     }
 
     /** Cuts a song in two at timeline position [atMs]. */

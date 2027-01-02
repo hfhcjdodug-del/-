@@ -62,9 +62,9 @@ jobs:
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.11.0
+          TAG: v0.12.0
         run: |
           mv app-debug.apk "StudioCat-${TAG#v}.apk"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "انتقال سلس بين المقاطع، وسحب طرف الطبقة لتغيير مدتها"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Studio Cat $TAG" --notes "تتبع ذكي، تقطيع وتكرار التركيبات، تأكيد الخروج، انبثاق فخم، وتحمّل تركيبات أكثر"
           gh release upload "$TAG" "StudioCat-${TAG#v}.apk" -R "$GITHUB_REPOSITORY" --clobber

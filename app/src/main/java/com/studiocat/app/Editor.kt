@@ -19,6 +19,9 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -84,16 +87,25 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
         onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
     }
+    var leaving by remember { mutableStateOf(false) }
+    // Smart tracking: whether the user is pointing at someone, where they touched, and the work in progress.
+    var aiming by remember { mutableStateOf(false) }
+    var aimPoints by remember { mutableStateOf(listOf<Pair<Float, Float>>()) }
+    var followJob by remember { mutableStateOf<Job?>(null) }
+    var followPercent by remember { mutableIntStateOf(0) }
+    val haptics = LocalHapticFeedback.current
     var layerOptions by remember { mutableStateOf(false) }
     var precision by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedLayer) { layerOptions = false; precision = false }
+    LaunchedEffect(selectedLayer) { layerOptions = false; precision = false; aiming = false }
+    // The touches belong to one frame.
+    LaunchedEffect(positionMs, aiming) { aimPoints = emptyList() }
     var selectedAudio by remember { mutableStateOf<String?>(null) }
     val history = remember { History(initial) }
     var historyTick by remember { mutableIntStateOf(0) }
 
     val timeline = remember { TimelinePlayer(previewPlayer(context), previewPlayer(context)) }
     DisposableEffect(Unit) { onDispose { timeline.players.forEach { it.release() }; exporter?.cancel() } }
-    val working = exporter != null || importJob != null
+    val working = exporter != null || importJob != null || followJob != null
     DisposableEffect(working) {
         val window = (context as? ComponentActivity)?.window
         if (working) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -275,6 +287,56 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         selectedLayer = id
     }
 
+    fun startAim() {
+        val layer = project.layer(selectedLayer) ?: return
+        timeline.pause()
+        val at = now()
+        val clip = project.clipAt(at)?.first
+        when {
+            !layer.visibleAt(at) -> message = "قدّم المؤشر إلى داخل وقت الطبقة"
+            clip?.kind != Kind.VIDEO -> message = "التتبع يشتغل على الفيديو، مو على الصورة"
+            else -> {
+                picking = false
+                layerOptions = false
+                precision = false
+                aiming = true
+            }
+        }
+    }
+
+    fun startFollow() {
+        val id = selectedLayer ?: return
+        val points = aimPoints
+        val from = now()
+        val source = project
+        aiming = false
+        followPercent = 0
+        startedAt = SystemClock.elapsedRealtime()
+        followJob = scope.launch {
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    follow(source, id, { store.media(source.id, it) }, points, from) {
+                        ensureActive()
+                        followPercent = it
+                    }
+                }
+                project = project.replace(result.layer)
+                result.lostAtMs?.let {
+                    seekTimeline(it)
+                    message = "ضاع الشخص هنا. أشر عليه مرة ثانية (تتبع ذكي) وأكمل من هذا المكان."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "تعذر التتبع: ${e.message}"
+            } finally {
+                followJob = null
+            }
+        }
+    }
+
+    BackHandler { if (aiming) aiming = false else leaving = true }
+
     fun startExport(quality: Quality) {
         timeline.pause()
         val out = File(context.cacheDir, "StudioCat_${System.currentTimeMillis()}.mp4")
@@ -313,7 +375,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
         }
     }
 
-    val busy = importing || saving || exporter != null
+    val busy = importing || saving || exporter != null || followJob != null
     val hasClip = selected in project.clips.indices
 
     val trackedLayer = project.layer(selectedLayer)
@@ -323,7 +385,7 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
 
     // The same pieces are arranged one above the other when upright, and around the video when turned.
     @Composable
-    fun BackButton() = IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.back, "رجوع") }
+    fun BackButton() = IconButton(onClick = { leaving = true }, enabled = !busy) { Icon(Icons.back, "رجوع") }
 
     @Composable
     fun RatioChip() = AssistChip(
@@ -373,6 +435,11 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             onEditStart = { if (timeline.playing) timeline.pause() },
             now = { now() },
+            onAim = if (!aiming) null else { px, py ->
+                // Felt, not seen: no marks over the picture.
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (aimPoints.size < 8) aimPoints = aimPoints + (px to py)
+            },
             onZoom = { i, clip ->
                 if (!busy && i in project.clips.indices) {
                     project = project.copy(clips = project.clips.toMutableList().also { it[i] = clip })
@@ -398,6 +465,20 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 },
                 modifier = Modifier.matchParentSize(),
             )
+        }
+        if (aiming) {
+            Surface(Modifier.align(Alignment.TopCenter).padding(6.dp), shape = RoundedCornerShape(12.dp), color = Panel.copy(alpha = 0.9f)) {
+                Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (aimPoints.isEmpty()) "المس الشخص بكم مكان (راسه، صدره، رجله)" else "أشرت ${aimPoints.size} · كمّل أو ابدأ",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row {
+                        TextButton(onClick = { startFollow() }, enabled = aimPoints.isNotEmpty(), modifier = Modifier.testTag("follow-start")) { Text("ابدأ التتبع") }
+                        TextButton(onClick = { aiming = false }) { Text("إلغاء") }
+                    }
+                }
+            }
         }
         }
     }
@@ -535,6 +616,8 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                         }
                     },
                     onChange = { update(it) },
+                    onAim = { startAim() },
+                    onSelect = { selectLayer(it) },
                 )
             }
         } else if (project.audios.any { it.id == selectedAudio }) {
@@ -768,6 +851,31 @@ fun Editor(store: Store, initial: Project, onClose: () -> Unit) {
                 }
             },
             confirmButton = { TextButton(onClick = { exporter?.cancel(); exporter = null }) { Text("إلغاء") } },
+        )
+    }
+    if (followJob != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("جاري التتبع… " + ltr("$followPercent%")) },
+            text = {
+                Column {
+                    LinearProgressIndicator(progress = { followPercent / 100f }, Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(timeLeft(followPercent, SystemClock.elapsedRealtime() - startedAt))
+                }
+            },
+            confirmButton = { TextButton(onClick = { followJob?.cancel() }) { Text("إلغاء") } },
+        )
+    }
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("تأكيد الخروج") },
+            text = { Text("تريد تطلع من المشروع؟ شغلك محفوظ.") },
+            confirmButton = {
+                TextButton(onClick = { leaving = false; onClose() }, modifier = Modifier.testTag("leave")) { Text("خروج") }
+            },
+            dismissButton = { TextButton(onClick = { leaving = false }) { Text("البقاء") } },
         )
     }
     message?.let {

@@ -1,5 +1,8 @@
 package com.studiocat.app
 
+import kotlin.math.cos
+import kotlin.math.exp
+
 enum class ClipFilter(val label: String) {
     NONE("بدون"), MONO("أبيض وأسود"), SEPIA("قديم"), WARM("دافئ"), COOL("بارد"), VIVID("زاهي");
 
@@ -22,8 +25,8 @@ enum class ClipEffect(val label: String) {
 }
 
 /** An animation for appearing, and played backwards for leaving. [layerOnly] ones need the layer shader. */
-enum class Entrance(val label: String, val layerOnly: Boolean = false) {
-    NONE("بدون"), FADE("ظهور"), FROM_RIGHT("من اليمين"), FROM_LEFT("من اليسار"), FROM_BOTTOM("من الأسفل"),
+enum class Entrance(val label: String, val layerOnly: Boolean = false, val ms: Long = ENTRANCE_MS) {
+    NONE("بدون"), ROYAL("انبثاق فخم", true, 900), FADE("ظهور"), FROM_RIGHT("من اليمين"), FROM_LEFT("من اليسار"), FROM_BOTTOM("من الأسفل"),
     ZOOM("تكبير"), SPIN("دوران"),
     POP("انبثاق", true), FLASH("انبثاق لامع", true), GLOW("توهج", true), SHINE("لمعة", true),
 }
@@ -45,12 +48,20 @@ data class Pose(
 
 /** The entrance at [t] milliseconds into something [length] long. */
 fun Entrance.poseAt(t: Long, length: Long): Pose {
-    val d = minOf(ENTRANCE_MS, length / 2).coerceAtLeast(1)
+    val d = minOf(ms, length / 2).coerceAtLeast(1)
     if (this == Entrance.NONE || t >= d) return Pose()
     val p = (t.toFloat() / d).coerceIn(0f, 1f)
     val rest = (1 - p) * (1 - p) * (1 - p)
     return when (this) {
         Entrance.NONE -> Pose()
+        // A soft spring: rises a little, swells past its size, settles, with light passing over it.
+        Entrance.ROYAL -> Pose(
+            dy = 0.05f * rest,
+            scale = (1 - exp(-6f * p) * cos(9f * p)).coerceAtLeast(0.01f),
+            alpha = minOf(1f, p * 4),
+            glow = 0.9f * (1 - p) * (1 - p),
+            shine = if (p < 0.35f) -1f else (p - 0.35f) / 0.65f,
+        )
         Entrance.FADE -> Pose(alpha = p)
         Entrance.FROM_RIGHT -> Pose(dx = rest)
         Entrance.FROM_LEFT -> Pose(dx = -rest)

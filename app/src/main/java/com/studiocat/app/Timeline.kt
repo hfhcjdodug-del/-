@@ -223,7 +223,8 @@ fun Timeline(
                                 ) {
                                     Text("⟷", color = Color.Black, style = MaterialTheme.typography.labelSmall)
                                 }
-                                layer.path.forEach { key ->
+                                // A followed path has a point per frame: nothing to show.
+                                if (!layer.tracked) layer.path.forEach { key ->
                                     Box(
                                         Modifier.offset(x = length(key.t) - 4.dp).align(Alignment.BottomStart)
                                             .padding(bottom = 2.dp).size(8.dp).rotate(45f).background(Color.White),

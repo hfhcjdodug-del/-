@@ -127,7 +127,7 @@ class ProjectTest {
     }
 
     @Test fun entrancesEndAtRest() {
-        Entrance.entries.forEach { assertEquals(Pose(), it.poseAt(ENTRANCE_MS, 5_000)) }
+        Entrance.entries.forEach { assertEquals(Pose(), it.poseAt(it.ms, 5_000)) }
         assertEquals(1f, Entrance.FROM_RIGHT.poseAt(0, 5_000).dx, 0.001f)
         assertEquals(0f, Entrance.FADE.poseAt(0, 5_000).alpha, 0.001f)
     }

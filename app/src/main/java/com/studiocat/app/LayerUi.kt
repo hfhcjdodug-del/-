@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,7 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 /** Clip player with the layers on top. Dragging and pinching move the selected layer. */
 @Composable
@@ -59,7 +61,10 @@ fun Preview(
     onEditStart: () -> Unit = {},
     now: () -> Long = { positionMs },
     onZoom: (Int, Clip) -> Unit = { _, _ -> },
+    /** Set while the user points at a person: each touch is reported, and nothing is drawn. */
+    onAim: ((Float, Float) -> Unit)? = null,
 ) {
+    val aim by rememberUpdatedState(onAim)
     val zoomClip by rememberUpdatedState(onZoom)
     val current by rememberUpdatedState(project)
     val selected by rememberUpdatedState(selectedId)
@@ -98,7 +103,13 @@ fun Preview(
                     modifier = Modifier.zIndex(2f).fillMaxSize(),
                 )
                 val target = project.layer(selectedId)
-                if (picking && target != null) {
+                if (onAim != null) {
+                    Box(
+                        Modifier.zIndex(3f).fillMaxSize().testTag("aim").pointerInput(Unit) {
+                            detectTapGestures { aim?.invoke(it.x / size.width, it.y / size.height) }
+                        },
+                    )
+                } else if (picking && target != null) {
                     Box(Modifier.zIndex(3f).fillMaxSize()) {
                         Eyedropper(target, fileOfPicked(target), positionMs, { change(it) }, onPicked)
                     }
@@ -292,6 +303,8 @@ fun LayerPanel(
     picking: Boolean,
     onPicking: (Boolean) -> Unit,
     onChange: (Project) -> Unit,
+    onAim: () -> Unit = {},
+    onSelect: (String) -> Unit = {},
 ) {
     val layer = project.layer(selectedId) ?: return
     fun set(l: Layer) = onChange(project.replace(l))
@@ -301,6 +314,30 @@ fun LayerPanel(
             " · اسحب على المعاينة للتحريك، وبإصبعين للتكبير والتدوير",
         style = MaterialTheme.typography.bodySmall,
     )
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilledTonalButton(onClick = onAim, enabled = !busy, modifier = Modifier.testTag("follow")) { Text("🎯 تتبع ذكي") }
+        OutlinedButton(
+            onClick = { onChange(project.splitLayer(layer.id, positionMs, UUID.randomUUID().toString())) },
+            enabled = !busy && positionMs - layer.startMs >= MIN_CLIP_MS &&
+                layer.startMs + layer.durationMs - positionMs >= MIN_CLIP_MS,
+        ) { Text("✂ تقطيع") }
+        OutlinedButton(
+            onClick = {
+                val id = UUID.randomUUID().toString()
+                onChange(project.duplicateLayer(layer.id, id))
+                onSelect(id)
+            },
+            enabled = !busy,
+        ) { Text("تكرار") }
+        OutlinedButton(
+            onClick = {
+                val id = UUID.randomUUID().toString()
+                onChange(project.duplicateLayer(layer.id, id, positionMs))
+                onSelect(id)
+            },
+            enabled = !busy,
+        ) { Text("نسخ عند المؤشر") }
+    }
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         TextButton(onClick = { set(layer.copy(startMs = positionMs)) }, enabled = !busy) { Text("ابدأ هنا") }
         TextButton(
@@ -319,12 +356,13 @@ fun LayerPanel(
 
     Text(
         if (layer.path.isEmpty()) "للتتبع: اضغط ◇+ ، حط الطبقة فوق الهدف، قدّم الفيديو شوية، ثم حرّكها."
+        else if (layer.tracked) "تتبع الشخص ✓ · اسحب الطبقة لتغيير مكانها منه. إذا انحرف، وقف عند اللحظة واضغط تتبع ذكي"
         else "${layer.path.size} نقطة · قدّم الفيديو وحرّك الطبقة لإضافة نقطة",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
     )
     if (layer.path.isNotEmpty()) {
-        TextButton(onClick = { set(layer.at(positionMs).copy(path = emptyList())) }, enabled = !busy) {
-            Text("مسح كل النقاط")
+        TextButton(onClick = { set(layer.still(positionMs)) }, enabled = !busy) {
+            Text(if (layer.tracked) "إلغاء التتبع" else "مسح كل النقاط")
         }
     }
 

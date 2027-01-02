@@ -18,6 +18,7 @@ import android.view.TextureView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -50,7 +51,11 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
     private var current: Scene? = null
     private val sources = HashMap<String, Source>()
 
-    private class Scene(val layers: List<Layer>, val files: Map<String, File>, val at: Long)
+    private class Scene(val layers: List<Layer>, val files: Map<String, File>, val at: Long, val animations: Int)
+
+    /** Pictures are opened off the drawing thread, so adding many does not freeze the preview. */
+    private val decoder = Executors.newSingleThreadExecutor()
+    private val decoding = HashSet<String>()
 
     private val latest = AtomicReference<Scene?>(null)
     private val redraw = AtomicBoolean(false)
@@ -83,10 +88,22 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
 
     private fun sync() {
         if (!ready) return
+        // Only what is on screen or about to be is kept open, however many layers the project has.
+        val near = layers.filter { positionMs >= it.startMs - SOON_MS && positionMs < it.startMs + it.durationMs }
+        // A phone has few video decoders: those on screen come first.
+        val videos = near.filter { it.kind == Kind.VIDEO }.sortedBy { !it.visibleAt(positionMs) }.take(MAX_VIDEOS)
         val ids = layers.map { it.id }.toSet()
-        players.keys.filter { it !in ids }.forEach { id -> players.remove(id)?.release() }
-        gl.post { sources.keys.filter { it !in ids }.forEach { drop(it) } }
-        layers.filter { it.kind == Kind.VIDEO }.forEach { layer ->
+        val wanted = near.map { it.id }.toSet()
+        val waiting = players.keys.filter { id -> id in ids && videos.none { it.id == id } }
+        // Players out of sight are kept while there is room, so scrubbing does not reopen them.
+        val spare = (MAX_VIDEOS - videos.size).coerceAtLeast(0)
+        val closing = players.keys.filter { it !in ids } + waiting.drop(spare)
+        closing.forEach { id -> players.remove(id)?.release() }
+        val videoIds = layers.filter { it.kind == Kind.VIDEO }.map { it.id }.toSet()
+        gl.post {
+            sources.keys.filter { it !in ids || it in closing || (it !in wanted && it !in videoIds) }.forEach { drop(it) }
+        }
+        layers.filter { it.kind == Kind.VIDEO && (it.id in players || videos.any { v -> v.id == it.id }) }.forEach { layer ->
             val player = players[layer.id] ?: run { create(layer); return@forEach }
             val active = layer.visibleAt(positionMs)
             val target = layer.mediaMs(positionMs).coerceIn(layer.fromMs, layer.sourceMs)
@@ -122,7 +139,8 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
     private fun paint(at: Long) {
         val now = layers.filter { it.visibleAt(at) }.map { it.posed(at) }
         val files = now.filter { it.kind != Kind.VIDEO }.associate { it.id to fileOf(it) }
-        if (latest.getAndSet(Scene(now, files, at)) == null) gl.post(::apply)
+        val animations = layers.count { it.kind == Kind.SVGA }
+        if (latest.getAndSet(Scene(now, files, at, animations)) == null) gl.post(::apply)
     }
 
     private fun apply() {
@@ -139,19 +157,30 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
     /** Loads what the scene needs and refreshes animation textures. */
     private fun prepare(scene: Scene) {
         scene.layers.forEach { layer ->
-            if (layer.kind == Kind.IMAGE && layer.id !in sources) {
-                val bitmap = runCatching { loadImage(scene.files.getValue(layer.id)) }.getOrNull() ?: return@forEach
-                sources[layer.id] = Source().apply {
-                    texture = bitmapTexture(bitmap)
-                    FLIP.copyInto(matrix)
-                    hasFrame = true
+            if (layer.kind == Kind.IMAGE && layer.id !in sources && decoding.add(layer.id)) {
+                val file = scene.files.getValue(layer.id)
+                val side = maxOf(width_, height_).coerceIn(256, 1280)
+                decoder.execute {
+                    val bitmap = runCatching { loadImage(file, side) }.getOrNull()
+                    gl.post {
+                        decoding.remove(layer.id)
+                        if (bitmap == null) return@post
+                        if (painter != null && current?.layers?.any { it.id == layer.id } == true) {
+                            sources[layer.id] = Source().apply {
+                                texture = bitmapTexture(bitmap)
+                                FLIP.copyInto(matrix)
+                                hasFrame = true
+                            }
+                            requestDraw()
+                        }
+                        bitmap.recycle()
+                    }
                 }
-                bitmap.recycle()
             }
             if (layer.kind == Kind.SVGA) {
                 val source = sources[layer.id] ?: runCatching {
                     val movie = SvgaMovie.load(scene.files.getValue(layer.id))
-                    val sharing = maxOf(1, scene.layers.count { it.kind == Kind.SVGA })
+                    val sharing = maxOf(scene.layers.count { it.kind == Kind.SVGA }, minOf(4, scene.animations), 1)
                     Source().apply {
                         svga = SvgaFrames(movie, budget / sharing, ::requestDraw)
                         image = BitmapTexture()
@@ -193,7 +222,10 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
             sources[layer.id] = source
             main.post {
                 pending.remove(layer.id)
-                if (!ready || layers.none { it.id == layer.id }) return@post
+                if (!ready || layers.none { it.id == layer.id }) {
+                    gl.post { drop(layer.id) }
+                    return@post
+                }
                 players[layer.id] = previewPlayer(context).apply {
                     volume = 0f
                     setVideoSurface(source.surface)
@@ -276,6 +308,10 @@ class LayersView(context: Context) : TextureView(context), TextureView.SurfaceTe
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        decoder.shutdown()
         gl.post { thread.quitSafely() }
     }
 }
+
+private const val MAX_VIDEOS = 4
+private const val SOON_MS = 1_500L

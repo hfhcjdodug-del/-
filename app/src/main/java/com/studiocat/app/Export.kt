@@ -40,6 +40,12 @@ class LayersEffect(private val project: Project, private val fileOf: (Layer) -> 
                 try {
                     val p = painter ?: Painter().also { painter = it }
                     val ms = presentationTimeUs / 1000
+                    // A layer that is over frees its decoder and memory, so many can follow each other.
+                    layers.filter { ms >= it.startMs + it.durationMs }.forEach { over ->
+                        videos.remove(over.id)?.release()
+                        animations.remove(over.id)?.release()
+                        images.remove(over.id)?.let { GLES20.glDeleteTextures(1, intArrayOf(it), 0) }
+                    }
                     // Decode first: it must not disturb the draw calls below.
                     val frames = layers.filter { it.visibleAt(ms) }.map { it.posed(ms) }.map { layer ->
                         if (layer.kind == Kind.SVGA) {
