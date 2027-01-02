@@ -87,6 +87,13 @@ class FollowTest {
             val x = (640 * (0.25 + 0.5 * at / 2_000)).toInt()
             shirt.append("[frameAt $at: #%06X] ".format(frameAt(video, at).getPixel(x, 177) and 0xFFFFFF))
         }
+        // Starting in the middle, which seeks: the first picture given must already be a good one.
+        var first = -1
+        decode(video, 1_300, ms) { _, p ->
+            first = p.cr.count { (it.toInt() and 255) > 190 }
+            false
+        }
+        assertTrue("shirt samples after seeking: $first", first > 1_000)
         val path = result.layer.path.joinToString { "${it.t}:${"%.2f".format(it.x)},${"%.2f".format(it.y)}" }
         assertNull("lost, shirt $shirt path $path", result.lostAtMs)
         val end = result.layer.at(1_800)

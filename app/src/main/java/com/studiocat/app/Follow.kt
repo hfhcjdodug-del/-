@@ -136,7 +136,14 @@ internal fun decode(file: File, fromMs: Long, toMs: Long, each: (Long, Picture) 
         }
         extractor.selectTrack(track)
         val firstUs = max(0L, extractor.sampleTime)
-        extractor.seekTo(firstUs + fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        // Not near the start: on Android 7 a seek there lost the first whole picture, and every one after it
+        // was built on nothing until the next whole one.
+        if (fromMs >= 1_000) {
+            extractor.seekTo(firstUs + fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0) {
+                extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            }
+        }
         val format = extractor.getTrackFormat(track)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         // The picture is turned here, not by the decoder.
